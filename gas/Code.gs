@@ -28,6 +28,7 @@ function doPost(e) {
       const me = icu_('get', '');
       return json_({ ok: true, athlete: me.name || me.id || 'OK', icuFtp: ftpOf_(me) });
     }
+    if (body.action === 'upload') return handleUpload_(body);
     if (body.action !== 'push') return json_({ ok: false, error: 'unknown action' });
 
     const ftp = Number(body.ftp);
@@ -149,3 +150,94 @@ function setupLink() {
   const b = Utilities.base64EncodeWebSafe(JSON.stringify({ u: u, t: t })).replace(/=+$/, '');
   Logger.log('設定リンク: https://makenaipon-cloud.github.io/sst-timer/#setup=' + b);
 }
+
+/* ---------------- activity log upload ----------------
+ * action:"upload" {filename, name, ftp, summary, fit: base64}
+ * .fit を Drive「sst-timer-logs/inbox」に保存し（PC側アップローダーが
+ * Garmin Connect へ送る）、intervals.icu へも完了アクティビティとして
+ * アップロードする。intervals 側が失敗しても Drive 保存済みなら ok:true。
+ */
+
+function handleUpload_(body) {
+  var b64 = String(body.fit || '').replace(/^data:[^,]*,/, '').replace(/\s/g, '');
+  if (!b64) return json_({ ok: false, error: '.fit データが無い' });
+
+  var bytes;
+  try {
+    bytes = Utilities.base64Decode(b64);
+  } catch (e) {
+    return json_({ ok: false, error: 'base64 が読めない' });
+  }
+  var sig = '';
+  for (var i = 8; i < 12 && i < bytes.length; i++) sig += String.fromCharCode(bytes[i] & 0xff);
+  if (sig !== '.FIT') return json_({ ok: false, error: '.fit 形式じゃない' });
+
+  var filename = String(body.filename || 'sst-timer.fit').replace(/[\\/:*?"<>|]/g, '_');
+  if (!/\.fit$/i.test(filename)) filename += '.fit';
+
+  // --- Drive に保存 ---
+  var inbox = uploadFolder_(uploadFolder_(DriveApp.getRootFolder(), 'sst-timer-logs'), 'inbox');
+  var finalName = uploadUniqueName_(inbox, filename);
+  var blob = Utilities.newBlob(bytes, 'application/octet-stream', finalName);
+  inbox.createFile(blob);
+  inbox.createFile(Utilities.newBlob(JSON.stringify({
+    name: body.name || null,
+    ftp: body.ftp || null,
+    summary: body.summary || null,
+    receivedAt: new Date().toISOString(),
+    savedAs: finalName
+  }, null, 2), 'application/json', finalName.replace(/\.fit$/i, '.json')));
+
+  // --- intervals.icu へ完了アクティビティとしてアップロード ---
+  var icuId = null, icuError = null;
+  try {
+    var apiKey = PropertiesService.getScriptProperties().getProperty('ICU_API_KEY');
+    if (!apiKey) throw new Error('ICU_API_KEY が未設定です');
+    var url = 'https://intervals.icu/api/v1/athlete/0/activities' +
+      '?name=' + encodeURIComponent(body.name || 'Indoor Ride') +
+      '&external_id=' + encodeURIComponent('sst-timer:' + finalName);
+    var res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      headers: {
+        Authorization: 'Basic ' + Utilities.base64Encode('API_KEY:' + apiKey)
+      },
+      payload: { file: Utilities.newBlob(bytes, 'application/octet-stream', finalName) },
+      muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    var text = res.getContentText();
+    if (code >= 200 && code < 300) {
+      try { icuId = JSON.parse(text).id || null; } catch (e) {}
+    } else {
+      icuError = 'intervals.icu ' + code + ': ' + text.slice(0, 300);
+    }
+  } catch (e) {
+    icuError = String(e && e.message || e);
+  }
+
+  return json_({
+    ok: true,
+    saved: true,
+    filename: finalName,
+    size: bytes.length,
+    intervalsId: icuId,
+    icuError: icuError
+  });
+}
+
+function uploadFolder_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+function uploadUniqueName_(folder, filename) {
+  if (!folder.getFilesByName(filename).hasNext()) return filename;
+  var base = filename.replace(/\.fit$/i, '');
+  for (var i = 2; i < 100; i++) {
+    var candidate = base + '_' + i + '.fit';
+    if (!folder.getFilesByName(candidate).hasNext()) return candidate;
+  }
+  return base + '_' + Date.now() + '.fit';
+}
+
+// 応答は既存 Code.gs の json_({ok, ...}) をそのまま使う
