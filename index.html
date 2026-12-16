@@ -82,6 +82,11 @@ header h1 small{font-family:var(--body);font-size:12px;color:var(--muted);font-w
 .ftp input{width:64px;background:var(--panel);border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:6px 8px;font-family:var(--num);font-size:20px;text-align:center}
 .now{background:var(--panel);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px;border-top:6px solid var(--zc,var(--z1));transition:border-color .3s}
 .label{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+html{touch-action:manipulation}
+.reps{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:4px}
+.reps b{font-size:20px;color:var(--accent);letter-spacing:.02em}
+.reps span{font-size:14px;font-weight:700}
+.reps.last span{color:var(--high)}
 .label b{font-size:16px}
 .label span{font-size:12px;color:var(--muted);letter-spacing:.08em}
 .pw{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:end}
@@ -150,6 +155,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 
   <section class="now" id="now">
     <div class="label"><b id="name">ウォームアップ</b><span id="idx">1 / 23</span></div>
+    <div class="reps" id="reps" hidden><b id="repNo"></b><span id="repLeft"></span></div>
     <div class="pw">
       <div><div class="cap">目標</div><div class="watts"><span id="watts">134</span><small>W</small></div></div>
       <div><div class="cap" id="liveCap">実測 3秒平均</div><div class="watts live" id="liveBox"><span id="live">---</span><small>W</small></div></div>
@@ -294,6 +300,35 @@ function setWorkout(w){
   S=steps.map((st,i,arr)=>[stepName(st,i,arr),st[0],st[1],st[2],st[3]]);
   TOTAL=S.reduce((a,s)=>a+s[1],0);
   starts=[];let t=0;for(const s of S){starts.push(t);t+=s[1];}
+  REPS=repMap(S);
+}
+/* Sets & reps: a rep is a run of hard steps (avg ≥100% FTP); reps belong to the same set
+   while the easy gap between them is short (≤ 2× the previous rep, at most 150 s). */
+let REPS=[];
+function repMap(S){
+  const hard=S.map(s=>s[2]!=null&&(s[2]+s[3])/2>=100);
+  const reps=[];
+  for(let i=0;i<S.length;i++){if(!hard[i])continue;const last=reps[reps.length-1];if(last&&last.b===i-1){last.b=i;last.dur+=S[i][1];}else reps.push({a:i,b:i,dur:S[i][1]});}
+  const sets=[];
+  for(const r of reps){const cur=sets[sets.length-1];
+    if(cur){const p=cur[cur.length-1];let gap=0;for(let k=p.b+1;k<r.a;k++)gap+=S[k][1];
+      if(gap<=Math.min(150,Math.max(30,2*p.dur))){cur.push(r);continue;}}
+    sets.push([r]);}
+  const kept=sets.filter(x=>x.length>=2),map=new Array(S.length).fill(null);
+  kept.forEach((set,si)=>set.forEach((r,ri)=>{
+    for(let k=r.a;k<=r.b;k++)map[k]={set:si+1,sets:kept.length,rep:ri+1,reps:set.length,work:true};
+    const nx=set[ri+1];if(nx)for(let k=r.b+1;k<nx.a;k++)map[k]={set:si+1,sets:kept.length,rep:ri+1,reps:set.length,work:false};
+  }));
+  return map;
+}
+function renderReps(i){
+  const m=REPS[i],box=$("reps");
+  if(!m){box.hidden=true;return;}
+  box.hidden=false;
+  const left=m.reps-m.rep;
+  $("repNo").textContent=(m.sets>1?`セット${m.set}/${m.sets}　`:"")+(m.work?`${m.rep}/${m.reps}本目`:`${m.rep}/${m.reps}本 終了`);
+  $("repLeft").textContent=m.work?(left?`あと${left}本でレスト`:"ラスト！このあとレスト"):`あと${left}本でレスト`;
+  box.classList.toggle("last",m.work&&!left);
 }
 const $=id=>document.getElementById(id);
 
@@ -565,6 +600,7 @@ function render(){
   $("now").style.setProperty("--zc",`var(${zone(pr)})`);
   $("name").textContent=s[0];
   $("idx").textContent=`${i+1} / ${S.length}`;
+  renderReps(i);
   $("watts").textContent=p==null?"—":target;
   $("pct").textContent=(p==null?"フリーライド":s[2]===s[3]?`${Math.round(s[2])}% FTP`:`${pr}% FTP（${Math.round(s[2])}→${Math.round(s[3])}%）`)+(s[4]?`　目標 ${s[4]}rpm`:"");
   $("clock").textContent=fmt(left);
