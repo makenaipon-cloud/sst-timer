@@ -67,7 +67,6 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 .gmsg.ok{color:var(--ok)} .gmsg.err{color:var(--high)}
 .rlog{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .rlog .rlstat{margin:0;font-size:13px;color:var(--muted);line-height:1.5}
-.rlog .rlstat.rec{color:var(--high);font-weight:700}
 .rlog .rlbtns{display:flex;gap:8px;flex-wrap:wrap}
 .rlog .rlbtns button{padding:10px 12px;font-size:14px;flex:1 1 auto}
 .pklist{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:6px}
@@ -155,7 +154,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
       <div><div class="cap">目標</div><div class="watts"><span id="watts">134</span><small>W</small></div></div>
       <div><div class="cap" id="liveCap">実測 3秒平均</div><div class="watts live" id="liveBox"><span id="live">---</span><small>W</small></div></div>
     </div>
-    <div class="sub"><span id="pct">50% FTP</span>　<span id="cad"></span></div>
+    <div class="sub"><span id="pct">50% FTP</span>　<span id="cad"></span>　<span id="hr"></span></div>
     <div class="laps">
       <div><span class="cap">ラップ平均</span><b id="lapAvg">---</b><small>W</small></div>
       <div><span class="cap">前ラップ</span><b id="prevLap">---</b><small>W</small><span class="prevTgt" id="prevTgt"></span></div>
@@ -172,7 +171,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <div class="bt">
     <div class="dev"><button id="pmBtn" type="button">パワーメーターを接続</button><span><i class="dot" id="pmDot"></i><span id="pmName">未接続</span></span></div>
     <div class="dev"><button id="trBtn" type="button">スマートトレーナーを接続</button><span><i class="dot" id="trDot"></i><span id="trName">未接続</span></span></div>
-    <span class="alls">一覧に出ないとき：<button id="trAll" type="button" class="link">トレーナーを全機器から選ぶ</button><button id="pmAll" type="button" class="link">パワメを全機器から選ぶ</button></span>
+    <div class="dev"><button id="hrBtn" type="button">心拍センサーを接続</button><span><i class="dot" id="hrDot"></i><span id="hrName">未接続</span></span></div>
+    <span class="alls">一覧に出ないとき：<button id="trAll" type="button" class="link">トレーナーを全機器から選ぶ</button><button id="pmAll" type="button" class="link">パワメを全機器から選ぶ</button><button id="hrAll" type="button" class="link">心拍を全機器から選ぶ</button></span>
     <button id="soundBtn" type="button">音テスト</button>
   </div>
   <div class="msg" id="btMsg" hidden></div>
@@ -203,15 +203,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <button id="skip" type="button">次へ ▶</button>
   </div>
 
-  <section class="rlog" id="rlog" hidden aria-label="走行ログ">
+  <section class="rlog" id="rlog" hidden aria-label="前回の走行ログ">
     <p class="rlstat" id="rlStat"></p>
     <div class="rlbtns">
-      <button id="rlResume" type="button" hidden>続きから記録</button>
-      <button id="rlEnd" type="button" hidden>終了してFIT保存</button>
-      <button id="rlSave" type="button" hidden>FITを保存</button>
-      <button id="rlDiscard" type="button" hidden>破棄</button>
+      <button id="rlResume" type="button">続きから記録</button>
+      <button id="rlSend" type="button">終了して送信</button>
+      <button id="rlDiscard" type="button">破棄</button>
     </div>
-    <p class="gmsg" id="rlMsg" hidden></p>
   </section>
 
   <section class="picker" id="picker" hidden aria-label="ワークアウトを選ぶ">
@@ -358,9 +356,10 @@ const U=n=>"0000"+n.toString(16).padStart(4,"0")+"-0000-1000-8000-00805f9b34fb";
 // Live power/cadence: power meter wins whenever it has sent data in the last 3 s; trainer is the fallback.
 const SRC={
   pm:{label:"パワメ",samples:[],last:0,cad:null,cadAt:0,crankPrev:null,dev:null},
-  tr:{label:"トレーナー",samples:[],last:0,cad:null,cadAt:0,dev:null}
+  tr:{label:"トレーナー",samples:[],last:0,cad:null,cadAt:0,dev:null},
+  hr:{label:"心拍",samples:[],last:0,cad:null,cadAt:0,bpm:null,bpmAt:0,dev:null}
 };
-let live=null, liveSrc=null, cadence=null;
+let live=null, liveSrc=null, cadence=null, heartRate=null;
 function pushPower(k,w){
   const s=SRC[k],now=performance.now();
   s.samples.push([now,w]);while(s.samples.length&&now-s.samples[0][0]>3000)s.samples.shift();
@@ -388,6 +387,12 @@ function onFTMS(e){
   if(f&0x04){setCad("tr",Math.round(v.getUint16(o,true)/2));o+=2;}
   if(f&0x08)o+=2; if(f&0x10)o+=3; if(f&0x20)o+=2;
   if(f&0x40)pushPower("tr",v.getInt16(o,true));
+}
+function onHRM(e){
+  const v=e.target.value,f=v.getUint8(0);
+  // flags bit0: 心拍値が uint16(1) か uint8(0) か。それ以降のフィールドは記録に不要
+  const bpm=(f&0x01)?v.getUint16(1,true):v.getUint8(1);
+  if(bpm>0&&bpm<250){SRC.hr.bpm=bpm;SRC.hr.bpmAt=performance.now();renderLive();}
 }
 function btMsg(t){$("btMsg").hidden=!t;$("btMsg").textContent=t||"";}
 /* ---------- Trainer control (FTMS: ERG / 斜度 / レベル) ---------- */
@@ -474,9 +479,16 @@ async function connectPM(device){
   c.addEventListener("characteristicvaluechanged",onCPS);await c.startNotifications();
   return "";
 }
+async function connectHR(device){
+  const server=await device.gatt.connect();
+  const s=await server.getPrimaryService(U(0x180D));const c=await s.getCharacteristic(U(0x2A37));
+  c.addEventListener("characteristicvaluechanged",onHRM);await c.startNotifications();
+  return "";
+}
 const LINK={
   pm:{btn:"pmBtn",dot:"pmDot",name:"pmName",title:"パワーメーター",service:U(0x1818),connect:connectPM},
-  tr:{btn:"trBtn",dot:"trDot",name:"trName",title:"スマートトレーナー",service:U(0x1826),connect:connectTrainer}
+  tr:{btn:"trBtn",dot:"trDot",name:"trName",title:"スマートトレーナー",service:U(0x1826),connect:connectTrainer},
+  hr:{btn:"hrBtn",dot:"hrDot",name:"hrName",title:"心拍センサー",service:U(0x180D),connect:connectHR}
 };
 function setLink(k,state,extra){
   const L=LINK[k],d=SRC[k].dev;
@@ -494,11 +506,12 @@ async function linkDevice(k,showAll=false){
   }
   if(!navigator.bluetooth){btMsg("このブラウザはBluetooth接続に対応していません。PC・AndroidのChrome / Edge、iPhoneならBluefyアプリでダウンロード版のHTMLを開いてください。");return;}
   try{
-    const opt=[U(0x1818),U(0x1826)];
+    const opt=[U(0x1818),U(0x1826),U(0x180D)];
     const req=showAll?{acceptAllDevices:true,optionalServices:opt}
       :{filters:k==="tr"?[{services:[U(0x1826)]},{namePrefix:"GT"},{namePrefix:"GROWTAC"}]:[{services:[L.service]}],optionalServices:opt};
     const dev=await navigator.bluetooth.requestDevice(req);
-    if(SRC[k==="pm"?"tr":"pm"].dev?.id===dev.id){btMsg(`同じ機器が${k==="pm"?"トレーナー":"パワーメーター"}側で接続済みです。別の機器を選んでください。`);return;}
+    const other=Object.keys(SRC).find(x=>x!==k&&SRC[x].dev?.id===dev.id);
+    if(other){btMsg(`同じ機器が${LINK[other].title}側で接続済みです。別の機器を選んでください。`);return;}
     S_.dev=dev;S_.manual=false;setLink(k,"wait");
     const extra=await L.connect(dev);
     setLink(k,"on",extra);btMsg("");
@@ -524,6 +537,8 @@ $("pmBtn").onclick=()=>linkDevice("pm");
 $("trBtn").onclick=()=>linkDevice("tr");
 $("trAll").onclick=()=>linkDevice("tr",true);
 $("pmAll").onclick=()=>linkDevice("pm",true);
+$("hrBtn").onclick=()=>linkDevice("hr");
+$("hrAll").onclick=()=>linkDevice("hr",true);
 function avg(s){return s.samples.length?Math.round(s.samples.reduce((a,x)=>a+x[1],0)/s.samples.length):null;}
 function renderLive(){
   const now=performance.now();
@@ -537,6 +552,8 @@ function renderLive(){
   const b=$("liveBox");b.className="watts live";
   if(live!==null&&target){const r=live/target;b.classList.add(r<0.95?"low":r>1.05?"high":"ok");}
   $("cad").textContent=cadence!==null?`ケイデンス ${cadence} rpm`:"";
+  heartRate=(SRC.hr.bpm!==null&&now-SRC.hr.bpmAt<5000)?SRC.hr.bpm:null;
+  $("hr").textContent=heartRate!==null?`心拍 ${heartRate} bpm`:"";
 }
 
 /* ---------- Timer ---------- */
@@ -560,7 +577,7 @@ function render(){
     document.querySelectorAll(".seg").forEach((d,k)=>d.className="seg"+(k<i?" done":k===i?" cur":""));
     document.querySelectorAll("#ol li").forEach((d,k)=>d.className=k===i?"cur":"");
     if(cur!==-1&&running)stepChime();
-    if(cur!==-1){if(lapT>=5){prevLapW=Math.round(lapE/lapT);prevLapTgt=Math.round(lapTgtE/lapT);}lapE=lapT=lapTgtE=0;}
+    if(cur!==-1){if(lapT>=5){prevLapW=Math.round(lapE/lapT);prevLapTgt=Math.round(lapTgtE/lapT);}lapE=lapT=lapTgtE=0;ActivityLog.lap(s[0]);}
     cur=i;
   }
   const c=Math.ceil(left);
@@ -581,18 +598,20 @@ function tick(){
   if(!running)return;
   const now=performance.now(),dt=(now-last)/1000;elapsed+=dt;last=now;
   if(liveSrc&&SRC[liveSrc].inst!=null&&dt<2){lapE+=SRC[liveSrc].inst*dt;lapT+=dt;lapTgtE+=target*dt;}
-  if(elapsed>=TOTAL){elapsed=TOTAL;render();logSample();stop();logFinish();$("doneMsg").hidden=false;$("toggle").textContent="リセット";beep(660,0.6);return;}
-  render();logSample();
+  ActivityLog.sample({power:liveSrc?SRC[liveSrc].inst:null,cadence:cadence,heartRate:heartRate,speedKmh:(SRC.tr.spd!=null&&now-SRC.tr.spdAt<3000)?SRC.tr.spd/100:null});ActivityLog.setPos(W_CUR&&W_CUR.id,elapsed);
+  if(elapsed>=TOTAL){elapsed=TOTAL;render();ActivityLog.finish();stop();$("doneMsg").hidden=false;$("toggle").textContent="リセット";beep(660,0.6);return;}
+  render();
 }
 async function start(){
   unlockAudio();
   if(elapsed>=TOTAL){elapsed=0;cur=-1;$("doneMsg").hidden=true;}
-  if(!logBegin())return;
+  if(PENDING_LOG){if(!confirm("前回の走行ログがまだ残っています。破棄して新しく記録を始めますか？\n（続きから記録したいときは「続きから記録」を押してください）"))return;rlDrop();}
+  if(!ActivityLog.isRecording())ActivityLog.start({name:W_CUR?W_CUR.name:"Indoor Ride",ftp:ftp,firstLapName:S[0]&&S[0][0]});else ActivityLog.resume();
   try{wake=await navigator.wakeLock?.request("screen");}catch(e){}
   running=true;last=performance.now();$("toggle").textContent="一時停止";
-  clearInterval(timer);timer=setInterval(tick,200);renderLog();
+  clearInterval(timer);timer=setInterval(tick,200);
 }
-function stop(){const was=running;running=false;clearInterval(timer);if(was)logPause();$("toggle").textContent="再開";try{wake?.release();}catch(e){}wake=null;}
+function stop(){ActivityLog.pause();running=false;clearInterval(timer);$("toggle").textContent="再開";try{wake?.release();}catch(e){}wake=null;}
 $("toggle").onclick=()=>running?stop():start();
 $("skip").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=i+1<S.length?starts[i+1]:TOTAL-0.5;render();};
 $("back").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=(elapsed-starts[i]>3||i===0)?starts[i]:starts[i-1];render();};
@@ -681,7 +700,7 @@ $("pkList").onclick=e=>{
 $("dtGo").onclick=()=>{
   const w=dtW;if(!w)return;
   if(running)stop();
-  if(LOG&&!LOG.done&&!LOG.pending&&LOG.recs.length)logFinish();
+  if(!PENDING_LOG)ActivityLog.discard();
   setWorkout(w);try{localStorage.setItem("wid",w.id);}catch(e){}
   elapsed=0;cur=-1;lapE=lapT=lapTgtE=0;prevLapW=prevLapTgt=null;$("doneMsg").hidden=true;$("toggle").textContent="スタート";
   build();render();$("detail").hidden=true;$("picker").hidden=true;
@@ -757,254 +776,566 @@ $("gPush").onclick=async()=>{
   catch(e){gMsg("gMsg","送れませんでした："+e.message,"err");}
   $("gPush").disabled=false;
 };
-{let wid=null;try{wid=localStorage.getItem("wid");}catch(e){}
- setWorkout(WORKOUTS.find(w=>w.id===wid)||WORKOUTS.find(w=>w.id==="sstmed")||WORKOUTS[0]);}
-/* ---------- FIT encoder (no library): file_id, device_info, event, record, lap, session, activity ---------- */
-// L = {t0, tz, ftp, recs:[[unixSec, watts|null, rpm|null, speed(0.01km/h)|null, stepIdx]], ev:[[unixSec, 0=start|1=stop]]}
-const FIT_EPOCH=631065600;
-const FIT_CRC=[0x0000,0xCC01,0xD801,0x1400,0xF001,0x3C00,0x2800,0xE401,0xA001,0x6C00,0x7800,0xB401,0x5000,0x9C01,0x8801,0x4400];
-function fitCrc(bytes,crc){
-  crc=crc||0;
-  for(let i=0;i<bytes.length;i++){const b=bytes[i];let t=FIT_CRC[crc&0xF];crc=(crc>>4)&0x0FFF;crc=crc^t^FIT_CRC[b&0xF];t=FIT_CRC[crc&0xF];crc=(crc>>4)&0x0FFF;crc=crc^t^FIT_CRC[(b>>4)&0xF];}
-  return crc;
-}
-function fitNP(ps){
-  if(!ps.length)return null;
-  if(ps.length<30)return Math.round(ps.reduce((a,b)=>a+b,0)/ps.length);
-  let sum=0,acc=0,n=0;
-  for(let i=0;i<ps.length;i++){sum+=ps[i];if(i>=30)sum-=ps[i-30];if(i>=29){acc+=Math.pow(sum/30,4);n++;}}
-  return Math.round(Math.pow(acc/n,0.25));
-}
-function fitStats(rs){
-  const ps=rs.map(r=>r[1]).filter(v=>v!=null), cs=rs.map(r=>r[2]).filter(v=>v!=null), ss=rs.map(r=>r[3]).filter(v=>v!=null);
-  const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null, max=a=>a.length?Math.max(...a):null;
-  return {
-    avgP:mean(ps)==null?null:Math.round(mean(ps)), maxP:max(ps),
-    avgC:mean(cs)==null?null:Math.round(mean(cs)), maxC:max(cs),
-    avgS:mean(ss)==null?null:mean(ss)/360, maxS:max(ss)==null?null:max(ss)/360,   // m/s
-    np:ps.length?fitNP(rs.map(r=>r[1]||0)):null
-  };
-}
-function fitFromLog(L){
-  const recs=L.recs.slice().sort((a,b)=>a[0]-b[0]);
-  if(!recs.length)throw new Error("記録がありません");
-  const B=[], ft=t=>t-FIT_EPOCH;
-  const INV={0x00:0xFF,0x02:0xFF,0x84:0xFFFF,0x86:0xFFFFFFFF,0x8C:0};
-  const MAXV={0x00:0xFE,0x02:0xFE,0x84:0xFFFE,0x86:0xFFFFFFFE,0x8C:0xFFFFFFFF};
-  const DEF={};
-  function def(local,global,fields){
-    DEF[local]=fields;
-    B.push(0x40|local,0,0,global&255,(global>>8)&255,fields.length);
-    for(const f of fields)B.push(f[0],f[1],f[2]);
+/* ---------- Activity log recording + .fit upload ---------- */
+/* ============================================================
+   activity-log.js — sst-timer 実走ログ記録 + .fit生成 + 送信
+   index.html の既存スクリプト末尾（Garmin gCall セクションの後）に
+   そのまま貼る想定。依存なし。
+
+   既存コード側に足すフック（sst-timer 実コード対応）:
+     start() の冒頭:
+       if (elapsed === 0) ActivityLog.start({name: W_CUR.name, ftp: ftp, firstLapName: S[0] && S[0][0]});
+       else ActivityLog.resume();
+     stop() の冒頭:
+       ActivityLog.pause();
+     tick() の中（running 中）:
+       ActivityLog.sample({power: liveSrc ? SRC[liveSrc].inst : null,
+                           cadence: liveSrc ? SRC[liveSrc].cad : null});
+     render() のステップ遷移（cur !== i の分岐）:
+       ActivityLog.lap(S[i] && S[i][0]);
+     tick() の終了分岐（elapsed >= TOTAL）:
+       ActivityLog.finish();
+   ※記録時間は壁時計（pause除く）で測るので、スキップ/戻るで
+     elapsed が跳んでも、実際に漕いだ時間だけがログになる。
+   ※途中終了は記録中に左下に出る「■ 記録を終了して送信」ボタンから。
+
+   送信は既存の gCall({action:"upload", ...}) を使う（token自動付与）。
+   送信失敗時は localStorage のキューに残り、次回起動時に再送を試みる。
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var FIT_EPOCH = 631065600; // 1989-12-31T00:00:00Z
+  var QUEUE_KEY = 'actLogQueue';
+  var AUTOSAVE_KEY = 'actLogAutosave';
+
+  var S = null; // 記録中セッション
+
+  function nowSec() { return Math.floor(Date.now() / 1000); }
+
+  /* ---------- 記録 ---------- */
+
+  function start(opts) {
+    opts = opts || {};
+    S = {
+      name: opts.name || 'Indoor Ride',
+      ftp: opts.ftp || null,
+      startTime: nowSec(),
+      samples: [],        // {t: 経過秒, power, cadence, heartRate, speedKmh}
+      laps: [],           // {t: 経過秒, name}
+      pausedTotal: 0,
+      pauseStart: null,
+      lastSampleAt: -1
+    };
+    S.laps.push({ t: 0, name: opts.firstLapName || '' });
+    autosave();
+    showStopButton();
   }
-  function put(local,vals){
-    const fields=DEF[local];B.push(local);
-    fields.forEach((f,i)=>{
-      let v=vals[i];
-      if(v==null||!isFinite(v))v=INV[f[2]];else v=Math.max(0,Math.min(MAXV[f[2]],Math.round(v)));
-      for(let k=0;k<f[1];k++)B.push(Math.floor(v/Math.pow(256,k))&255);
+
+  /* 途中終了（DNF）用ボタン。記録中だけ左下に出る */
+  var stopBtn = null;
+  function showStopButton() {
+    if (typeof document === 'undefined' || stopBtn) return;
+    stopBtn = document.createElement('button');
+    stopBtn.textContent = '■ 記録を終了して送信';
+    stopBtn.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9998;padding:10px 14px;' +
+      'border-radius:10px;border:0;background:#c0392b;color:#fff;font-family:sans-serif';
+    stopBtn.onclick = function () {
+      if (confirm('記録を終了して送信する？')) finish();
+    };
+    document.body.appendChild(stopBtn);
+  }
+  function hideStopButton() {
+    if (stopBtn) { stopBtn.remove(); stopBtn = null; }
+  }
+
+  function elapsed() {
+    if (!S) return 0;
+    var end = S.pauseStart || nowSec();
+    return Math.max(0, end - S.startTime - S.pausedTotal);
+  }
+
+  function sample(v) {
+    if (!S || S.pauseStart) return;
+    v = v || {};
+    var t = elapsed();
+    // 同じ秒の重複は最新値で上書き、欠けた秒は後段で補間する
+    var rec = {
+      t: t,
+      power: numOrNull(v.power),
+      cadence: numOrNull(v.cadence),
+      heartRate: numOrNull(v.heartRate),
+      speedKmh: numOrNull(v.speedKmh)
+    };
+    if (S.samples.length && S.samples[S.samples.length - 1].t === t) {
+      S.samples[S.samples.length - 1] = rec;
+    } else {
+      S.samples.push(rec);
+    }
+    if (t - S.lastSampleAt >= 10) { S.lastSampleAt = t; autosave(); }
+  }
+
+  function lap(name) {
+    if (!S) return;
+    S.laps.push({ t: elapsed(), name: name || '' });
+    autosave();
+  }
+
+  function pause() { if (S && !S.pauseStart) { S.pauseStart = nowSec(); autosave(); } }
+  function resume() {
+    if (S && S.pauseStart) { S.pausedTotal += nowSec() - S.pauseStart; S.pauseStart = null; }
+  }
+
+  function numOrNull(x) {
+    return (x === null || x === undefined || isNaN(x)) ? null : Number(x);
+  }
+
+  function autosave() {
+    try { if (S) localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(S)); } catch (e) {}
+  }
+
+  /* 1Hz系列に整える: 欠測は直前値で最大3秒まで保持、それ以降はパワー0/他はnull */
+  function series1Hz() {
+    var dur = elapsed();
+    var byT = {};
+    S.samples.forEach(function (s) { byT[s.t] = s; });
+    var out = [], last = null, gap = 0;
+    for (var t = 0; t <= dur; t++) {
+      var s = byT[t];
+      if (s) { last = s; gap = 0; out.push(s); }
+      else if (last && gap < 3) {
+        gap++;
+        out.push({ t: t, power: last.power, cadence: last.cadence, heartRate: last.heartRate, speedKmh: last.speedKmh });
+      } else {
+        out.push({ t: t, power: 0, cadence: null, heartRate: null, speedKmh: null });
+      }
+    }
+    return out;
+  }
+
+  /* ---------- サマリー計算 ---------- */
+
+  function summarize(series, ftp) {
+    var powers = series.map(function (s) { return s.power || 0; });
+    var n = powers.length || 1;
+    var avg = powers.reduce(function (a, b) { return a + b; }, 0) / n;
+    var max = powers.reduce(function (a, b) { return Math.max(a, b); }, 0);
+    // NP: 30秒移動平均の4乗平均の4乗根
+    var np = avg;
+    if (n >= 30) {
+      var sum4 = 0, cnt = 0, windowSum = 0;
+      for (var i = 0; i < n; i++) {
+        windowSum += powers[i];
+        if (i >= 30) windowSum -= powers[i - 30];
+        if (i >= 29) { var m = windowSum / 30; sum4 += m * m * m * m; cnt++; }
+      }
+      np = Math.pow(sum4 / cnt, 0.25);
+    }
+    var hrs = series.map(function (s) { return s.heartRate; }).filter(function (x) { return x; });
+    var cads = series.map(function (s) { return s.cadence; }).filter(function (x) { return x; });
+    var distM = 0;
+    series.forEach(function (s) { if (s.speedKmh) distM += s.speedKmh / 3.6; });
+    var workKJ = avg * n / 1000;
+    var summary = {
+      durationSec: n - 1,
+      avgPower: Math.round(avg),
+      maxPower: Math.round(max),
+      normalizedPower: Math.round(np),
+      avgHeartRate: hrs.length ? Math.round(hrs.reduce(function (a, b) { return a + b; }, 0) / hrs.length) : null,
+      maxHeartRate: hrs.length ? Math.max.apply(null, hrs) : null,
+      avgCadence: cads.length ? Math.round(cads.reduce(function (a, b) { return a + b; }, 0) / cads.length) : null,
+      maxCadence: cads.length ? Math.max.apply(null, cads) : null,
+      distanceM: Math.round(distM),
+      workKJ: Math.round(workKJ),
+      calories: Math.round(workKJ) // 機械仕事kJ≒消費kcalの近似
+    };
+    if (ftp) {
+      summary.intensityFactor = Math.round(np / ftp * 1000) / 1000;
+      summary.tss = Math.round((n - 1) * np * (np / ftp) / (ftp * 3600) * 1000) / 10;
+    }
+    return summary;
+  }
+
+  /* ---------- FITエンコーダ（依存なし） ---------- */
+
+  var CRC_TABLE = [0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401,
+                   0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400];
+  function crc16(bytes, crc) {
+    crc = crc || 0;
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i];
+      var tmp = CRC_TABLE[crc & 0xF];
+      crc = (crc >> 4) & 0x0FFF;
+      crc = crc ^ tmp ^ CRC_TABLE[b & 0xF];
+      tmp = CRC_TABLE[crc & 0xF];
+      crc = (crc >> 4) & 0x0FFF;
+      crc = crc ^ tmp ^ CRC_TABLE[(b >> 4) & 0xF];
+    }
+    return crc;
+  }
+
+  // base type: enum=0x00 uint8=0x02 uint16=0x84 uint32=0x86 string=0x07
+  var TYPE_SIZE = { 0x00: 1, 0x02: 1, 0x84: 2, 0x86: 4, 0x07: 1 };
+  var TYPE_INVALID = { 0x00: 0xFF, 0x02: 0xFF, 0x84: 0xFFFF, 0x86: 0xFFFFFFFF };
+
+  function FitWriter() {
+    this.data = [];
+    this.defs = {};   // key -> local type
+    this.nextLocal = 0;
+  }
+  FitWriter.prototype.u8 = function (v) { this.data.push(v & 0xFF); };
+  FitWriter.prototype.u16 = function (v) { this.u8(v); this.u8(v >> 8); };
+  FitWriter.prototype.u32 = function (v) { this.u16(v); this.u16(Math.floor(v / 65536)); };
+
+  // fields: [[fieldNum, baseType, value], ...] value=null は invalid値
+  FitWriter.prototype.message = function (globalNum, fields) {
+    var key = globalNum + ':' + fields.map(function (f) {
+      return f[0] + '/' + f[1] + '/' + (f[1] === 0x07 ? String(f[2] || '').length + 1 : TYPE_SIZE[f[1]]);
+    }).join(',');
+    var local = this.defs[key];
+    if (local === undefined) {
+      local = this.nextLocal++;
+      this.defs[key] = local;
+      this.u8(0x40 | local);          // definition message
+      this.u8(0);                     // reserved
+      this.u8(0);                     // architecture: little endian
+      this.u16(globalNum);
+      this.u8(fields.length);
+      fields.forEach(function (f) {
+        this.u8(f[0]);
+        this.u8(f[1] === 0x07 ? String(f[2] || '').length + 1 : TYPE_SIZE[f[1]]);
+        this.u8(f[1]);
+      }, this);
+    }
+    this.u8(local);                   // data message
+    fields.forEach(function (f) {
+      var type = f[1], v = f[2];
+      if (type === 0x07) {
+        var s = String(v || '');
+        for (var i = 0; i < s.length; i++) this.u8(s.charCodeAt(i));
+        this.u8(0);
+      } else if (type === 0x00 || type === 0x02) {
+        this.u8(v === null || v === undefined ? TYPE_INVALID[type] : Math.round(v));
+      } else if (type === 0x84) {
+        this.u16(v === null || v === undefined ? TYPE_INVALID[type] : Math.round(v));
+      } else if (type === 0x86) {
+        this.u32(v === null || v === undefined ? TYPE_INVALID[type] : Math.round(v));
+      }
+    }, this);
+  };
+
+  FitWriter.prototype.finish = function () {
+    var header = [];
+    header.push(14);                  // header size
+    header.push(0x20);                // protocol version 2.0
+    header.push(0x54, 0x08);          // profile version 21.32 (2132 LE)
+    var size = this.data.length;
+    header.push(size & 0xFF, (size >> 8) & 0xFF, (size >> 16) & 0xFF, (size >> 24) & 0xFF);
+    header.push(0x2E, 0x46, 0x49, 0x54); // ".FIT"
+    var hcrc = crc16(header);
+    header.push(hcrc & 0xFF, (hcrc >> 8) & 0xFF);
+    var all = header.concat(this.data);
+    var crc = crc16(all);
+    all.push(crc & 0xFF, (crc >> 8) & 0xFF);
+    return new Uint8Array(all);
+  };
+
+  function fitTime(unixSec) { return unixSec - FIT_EPOCH; }
+
+  function buildFit(session, series, summary) {
+    var w = new FitWriter();
+    var start = session.startTime;
+    var dur = summary.durationSec;
+    var end = start + dur;
+
+    // file_id (0): type=4 activity, manufacturer=255 development
+    w.message(0, [[0, 0x00, 4], [1, 0x84, 255], [2, 0x84, 1], [3, 0x86, 12345], [4, 0x86, fitTime(start)]]);
+    // device_info (23)
+    w.message(23, [[253, 0x86, fitTime(start)], [0, 0x02, 0], [2, 0x84, 255], [4, 0x84, 1], [27, 0x07, 'sst-timer']]);
+    // event (21): timer start
+    w.message(21, [[253, 0x86, fitTime(start)], [0, 0x00, 0], [1, 0x00, 0]]);
+
+    // record (20) 1Hz
+    var distM = 0;
+    series.forEach(function (s) {
+      if (s.speedKmh) distM += s.speedKmh / 3.6;
+      w.message(20, [
+        [253, 0x86, fitTime(start + s.t)],
+        [3, 0x02, s.heartRate],
+        [4, 0x02, s.cadence],
+        [5, 0x86, summary.distanceM > 0 ? Math.round(distM * 100) : null],
+        [6, 0x84, s.speedKmh ? Math.round(s.speedKmh / 3.6 * 1000) : null],
+        [7, 0x84, s.power === null ? null : Math.round(s.power)]
+      ]);
+    });
+
+    // event: timer stop_all
+    w.message(21, [[253, 0x86, fitTime(end)], [0, 0x00, 0], [1, 0x00, 4]]);
+
+    // lap (19) — インターバル境界ごと
+    var lapBounds = session.laps.map(function (l) { return l.t; }).concat([dur]);
+    var numLaps = 0;
+    for (var i = 0; i + 1 < lapBounds.length; i++) {
+      var a = lapBounds[i], b = lapBounds[i + 1];
+      if (b <= a) continue;
+      var seg = series.slice(a, b);
+      var segSummary = summarize(seg, session.ftp);
+      w.message(19, [
+        [253, 0x86, fitTime(start + b)],
+        [0, 0x00, 9], [1, 0x00, 1],                    // event=lap, event_type=stop
+        [2, 0x86, fitTime(start + a)],                 // start_time
+        [7, 0x86, (b - a) * 1000],                     // total_elapsed_time
+        [8, 0x86, (b - a) * 1000],                     // total_timer_time
+        [9, 0x86, segSummary.distanceM * 100],         // total_distance
+        [11, 0x84, segSummary.calories],
+        [15, 0x02, segSummary.avgHeartRate],
+        [16, 0x02, segSummary.maxHeartRate],
+        [17, 0x02, segSummary.avgCadence],
+        [18, 0x02, segSummary.maxCadence],
+        [19, 0x84, segSummary.avgPower],
+        [20, 0x84, segSummary.maxPower],
+        [24, 0x00, 0],                                 // lap_trigger=manual
+        [25, 0x00, 2],                                 // sport=cycling
+        [33, 0x84, segSummary.normalizedPower]
+      ]);
+      numLaps++;
+    }
+
+    // session (18): sport=2 cycling, sub_sport=6 indoor_cycling
+    w.message(18, [
+      [253, 0x86, fitTime(end)],
+      [0, 0x00, 8], [1, 0x00, 1],                      // event=session, stop
+      [2, 0x86, fitTime(start)],
+      [5, 0x00, 2], [6, 0x00, 6],
+      [7, 0x86, dur * 1000], [8, 0x86, dur * 1000],
+      [9, 0x86, summary.distanceM * 100],
+      [11, 0x84, summary.calories],
+      [16, 0x02, summary.avgHeartRate],
+      [17, 0x02, summary.maxHeartRate],
+      [18, 0x02, summary.avgCadence],
+      [19, 0x02, summary.maxCadence],
+      [20, 0x84, summary.avgPower],
+      [21, 0x84, summary.maxPower],
+      [25, 0x84, 0], [26, 0x84, numLaps],
+      [34, 0x84, summary.normalizedPower],
+      [35, 0x84, summary.tss !== undefined ? Math.round(summary.tss * 10) : null],
+      [36, 0x84, summary.intensityFactor !== undefined ? Math.round(summary.intensityFactor * 1000) : null],
+      [45, 0x84, session.ftp]
+    ]);
+
+    // activity (34)
+    var tzOffsetSec = -new Date().getTimezoneOffset() * 60;
+    w.message(34, [
+      [253, 0x86, fitTime(end)],
+      [0, 0x86, dur * 1000],
+      [1, 0x84, 1],
+      [2, 0x00, 0], [3, 0x00, 26], [4, 0x00, 1],
+      [5, 0x86, fitTime(end) + tzOffsetSec]
+    ]);
+
+    return w.finish();
+  }
+
+  /* ---------- 送信・キュー ---------- */
+
+  function toBase64(bytes) {
+    var bin = '';
+    var chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function loadQueue() {
+    try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (e) { return []; }
+  }
+  function saveQueue(q) {
+    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch (e) {}
+  }
+
+  function filenameFor(session) {
+    var d = new Date(session.startTime * 1000);
+    var pad = function (n) { return ('0' + n).slice(-2); };
+    var safe = session.name.replace(/[\\/:*?"<>|\s]+/g, '-');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+      '_' + pad(d.getHours()) + pad(d.getMinutes()) + '_' + safe + '.fit';
+  }
+
+  // 既存 gCall があればそれで送る。無ければ失敗としてキューに残す
+  function sendItem(item) {
+    if (typeof gCall !== 'function') {
+      return Promise.reject(new Error('gCall が見つからない（Garmin送信の設定を確認）'));
+    }
+    return gCall({
+      action: 'upload',
+      filename: item.filename,
+      name: item.name,
+      ftp: item.ftp,
+      summary: item.summary,
+      fit: item.fitBase64
     });
   }
-  const U8=0x02,U16=0x84,U32=0x86,U32Z=0x8C,EN=0x00;
-  const tStart=recs[0][0], tEnd=recs[recs.length-1][0]+1;
-  const hasSpd=recs.some(r=>r[3]!=null);
 
-  // file_id + device_info
-  def(0,0,[[0,1,EN],[1,2,U16],[2,2,U16],[3,4,U32Z],[4,4,U32]]);
-  put(0,[4,255,0,(L.t0%2147483647)||1,ft(L.t0)]);
-  def(1,23,[[253,4,U32],[0,1,U8],[2,2,U16],[4,2,U16],[5,2,U16]]);
-  put(1,[ft(tStart),0,255,0,100]);
-
-  // events + records in time order (start events before, stop events after a record of the same second)
-  def(2,21,[[253,4,U32],[0,1,EN],[1,1,EN],[4,1,U8]]);
-  const recFields=[[253,4,U32],[7,2,U16],[4,1,U8]];
-  if(hasSpd)recFields.push([6,2,U16],[5,4,U32]);
-  def(3,20,recFields);
-  const evs=(L.ev||[]).slice();
-  if(!evs.length||evs[0][1]!==0)evs.unshift([tStart,0]);
-  if(evs[evs.length-1][1]!==1)evs.push([tEnd,1]);
-  const items=[];
-  for(const e of evs)items.push([Math.max(tStart,Math.min(e[0],tEnd)),e[1]===0?0:2,e]);
-  recs.forEach(r=>items.push([r[0],1,r]));
-  items.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-  let dist=0;const distAt=[];
-  for(const it of items){
-    if(it[1]!==1){put(2,[ft(it[0]),0,it[1]===0?0:4,0]);continue;}
-    const r=it[2];
-    if(hasSpd){if(r[3]!=null)dist+=r[3]/360;distAt.push(dist);put(3,[ft(r[0]),r[1],r[2],r[3]==null?null:r[3]/0.36,dist*100]);}
-    else put(3,[ft(r[0]),r[1],r[2]]);
+  function flushQueue() {
+    var q = loadQueue();
+    if (!q.length) return Promise.resolve(0);
+    var sent = 0;
+    var chain = Promise.resolve();
+    q.slice().forEach(function (item) {
+      chain = chain.then(function () {
+        return sendItem(item).then(function () {
+          sent++;
+          saveQueue(loadQueue().filter(function (x) { return x.filename !== item.filename; }));
+        }).catch(function () { /* キューに残す */ });
+      });
+    });
+    return chain.then(function () { return sent; });
   }
 
-  // laps: split whenever the workout step changes
-  const laps=[];
-  recs.forEach((r,i)=>{const lp=laps[laps.length-1];if(!lp||lp.step!==r[4])laps.push({step:r[4],from:i,to:i});else lp.to=i;});
-  def(4,19,[[254,2,U16],[253,4,U32],[0,1,EN],[1,1,EN],[2,4,U32],[7,4,U32],[8,4,U32],[9,4,U32],[13,2,U16],[14,2,U16],[17,1,U8],[18,1,U8],[19,2,U16],[20,2,U16],[33,2,U16],[24,1,EN],[25,1,EN],[39,1,EN]]);
-  laps.forEach((lp,i)=>{
-    const rs=recs.slice(lp.from,lp.to+1), st=fitStats(rs);
-    const s=rs[0][0], e=i<laps.length-1?recs[laps[i+1].from][0]:tEnd;
-    const d=hasSpd?(distAt[lp.to]-(lp.from?distAt[lp.from-1]:0)):null;
-    put(4,[i,ft(e),9,1,ft(s),(e-s)*1000,rs.length*1000,d==null?null:d*100,st.avgS==null?null:st.avgS*1000,st.maxS==null?null:st.maxS*1000,st.avgC,st.maxC,st.avgP,st.maxP,rs.length>=30?st.np:null,i<laps.length-1?0:7,2,6]);
-  });
+  /* ---------- 終了処理 + サマリーUI ---------- */
 
-  // session + activity
-  const S=fitStats(recs), timer=recs.length, ftp=L.ftp||null;
-  const IF=S.np&&ftp?S.np/ftp:null, tss=IF?timer*S.np*IF/(ftp*3600)*100:null;
-  def(5,18,[[254,2,U16],[253,4,U32],[0,1,EN],[1,1,EN],[2,4,U32],[5,1,EN],[6,1,EN],[7,4,U32],[8,4,U32],[9,4,U32],[14,2,U16],[15,2,U16],[18,1,U8],[19,1,U8],[20,2,U16],[21,2,U16],[34,2,U16],[35,2,U16],[36,2,U16],[45,2,U16],[25,2,U16],[26,2,U16],[28,1,EN]]);
-  put(5,[0,ft(tEnd),8,1,ft(tStart),2,6,(tEnd-tStart)*1000,timer*1000,hasSpd?dist*100:null,S.avgS==null?null:S.avgS*1000,S.maxS==null?null:S.maxS*1000,S.avgC,S.maxC,S.avgP,S.maxP,S.np,tss==null?null:tss*10,IF==null?null:IF*1000,ftp,0,laps.length,0]);
-  def(6,34,[[253,4,U32],[0,4,U32],[1,2,U16],[2,1,EN],[3,1,EN],[4,1,EN],[5,4,U32]]);
-  put(6,[ft(tEnd),timer*1000,1,0,26,1,ft(tEnd)+(L.tz||0)]);
-
-  const size=B.length, H=[14,0x20,2132&255,2132>>8,size&255,(size>>8)&255,(size>>16)&255,(size>>>24)&255,46,70,73,84];
-  const hc=fitCrc(H);H.push(hc&255,hc>>8);
-  const out=new Uint8Array(14+size+2);out.set(H,0);out.set(B,14);
-  const c=fitCrc(out.subarray(0,14+size));out[14+size]=c&255;out[15+size]=c>>8;
-  return {bytes:out,summary:{laps:laps.length,records:recs.length,timer,elapsed:tEnd-tStart,avgP:S.avgP,np:S.np,tss:tss==null?null:Math.round(tss*10)/10,dist:hasSpd?dist:null}};
-}
-
-/* ---------- Ride log: 1 Hz recording while running, laps per workout step, localStorage backup ---------- */
-const LOG_KEY="rideLog";
-let LOG=null, logLastSave=0;
-const nowSec=()=>Math.floor(Date.now()/1000);
-function logLoad(){try{const j=JSON.parse(localStorage.getItem(LOG_KEY)||"null");if(j&&j.v===1&&Array.isArray(j.recs)&&Array.isArray(j.ev))return j;}catch(e){}return null;}
-function logSave(force){
-  if(!LOG)return;
-  const now=Date.now();if(!force&&now-logLastSave<5000)return;
-  logLastSave=now;
-  try{localStorage.setItem(LOG_KEY,JSON.stringify(LOG));}catch(e){rlMsg("端末に記録をバックアップできませんでした（保存容量が足りない可能性があります）。終わったら早めにFITを保存してください。","err");}
-}
-function logClear(){LOG=null;try{localStorage.removeItem(LOG_KEY);}catch(e){}renderLog();}
-// called right before the timer starts; returns false to cancel the start
-function logBegin(){
-  if(LOG&&!LOG.done&&!LOG.pending){LOG.ev.push([nowSec(),0]);logSave(true);renderLog();return true;}
-  if(LOG&&(LOG.pending||LOG.done)&&!LOG.saved&&LOG.recs.length>=30&&!confirm(`前回の走行ログ（${logDesc(LOG)}）をまだFIT保存していません。破棄して新しく記録を始めますか？\n（続きから記録したいときは「続きから記録」を押してください）`))return false;
-  const t=nowSec();
-  LOG={v:1,t0:t,tz:-new Date().getTimezoneOffset()*60,wid:W_CUR.id,wname:W_CUR.name,ftp,recs:[],ev:[[t,0]],el:elapsed,done:false,saved:false};
-  rlMsg("");logSave(true);renderLog();return true;
-}
-function logSample(){
-  if(!LOG||LOG.done||!running)return;
-  const t=nowSec(), n=LOG.recs.length, lastT=n?LOG.recs[n-1][0]:null;
-  let lastStart=LOG.ev[0][0];for(const e of LOG.ev)if(e[1]===0)lastStart=e[0];
-  if(lastT!==null&&t<=lastT)return;
-  const pnow=performance.now();
-  const p=liveSrc&&SRC[liveSrc].inst!=null?Math.max(0,Math.round(SRC[liveSrc].inst)):null;
-  const c=cadence;
-  const s=SRC.tr.spd!=null&&pnow-SRC.tr.spdAt<3000?SRC.tr.spd:null;
-  const step=stepAt(Math.min(elapsed,TOTAL-0.001));
-  // fill seconds the browser skipped (throttled tab) so 1 record = 1 riding second
-  let from=(lastT===null||lastT<lastStart)?t:Math.max(lastT+1,t-60);
-  for(let k=from;k<=t;k++)LOG.recs.push([k,p,c,s,step]);
-  LOG.el=elapsed;
-  logSave(false);renderLog();
-}
-function logPause(){if(LOG&&!LOG.done){LOG.ev.push([nowSec(),1]);LOG.el=elapsed;logSave(true);renderLog();}}
-function logFinish(){
-  if(!LOG||LOG.done)return;
-  if(LOG.ev[LOG.ev.length-1][1]!==1){const n=LOG.recs.length;LOG.ev.push([n?LOG.recs[n-1][0]+1:nowSec(),1]);}
-  LOG.done=true;LOG.pending=false;
-  if(!LOG.recs.length){logClear();return;}
-  logSave(true);renderLog();
-}
-function logDesc(L){
-  const d=new Date(L.t0*1000);
-  return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,"0")}開始 · ${L.wname} · ${fmtT(L.recs.length)}`;
-}
-function rlMsg(t,cls){const el=$("rlMsg");el.textContent=t||"";el.hidden=!t;el.className="gmsg"+(cls?" "+cls:"");}
-function renderLog(){
-  const box=$("rlog");
-  if(!LOG){box.hidden=true;return;}
-  box.hidden=false;
-  let laps=0,prev=null;for(const r of LOG.recs){if(r[4]!==prev){laps++;prev=r[4];}}
-  const dur=fmtT(LOG.recs.length);
-  let st;
-  if(LOG.pending)st=`前回の走行ログが残っています（${logDesc(LOG)}）`;
-  else if(!LOG.done)st=(running?"● 記録中":"一時停止中（記録も止めています）")+` · ${dur} · ${laps}ラップ`;
-  else st=`走行ログ ${dur} · ${laps}ラップ`+(LOG.saved?" · 保存済み":"");
-  $("rlStat").textContent=st;
-  $("rlStat").classList.toggle("rec",!!(running&&LOG&&!LOG.done));
-  $("rlResume").hidden=!LOG.pending;
-  $("rlEnd").hidden=!!(LOG.done||LOG.pending);
-  $("rlSave").hidden=!(LOG.done||LOG.pending);
-  $("rlSave").textContent=LOG.saved?"もう一度FITを保存":"FITを保存";
-  $("rlDiscard").hidden=!(LOG.done||LOG.pending);
-}
-/* claude.ai artifact view: files go through the downloads capability (.fit isn't on its list, so it's zipped) */
-const IN_CLAUDE=!!(window.claude&&typeof window.claude.use==="function");
-let DL=null;
-if(IN_CLAUDE){try{window.claude.use("downloads").then(d=>{DL=d;}).catch(()=>{});}catch(e){}}
-function crc32(b){let c=~0;for(let i=0;i<b.length;i++){c^=b[i];for(let k=0;k<8;k++)c=(c>>>1)^(0xEDB88320&-(c&1));}return ~c>>>0;}
-function zipOne(name,data,date){
-  const nm=new TextEncoder().encode(name),crc=crc32(data),n=data.length;
-  const dt=((date.getHours()<<11)|(date.getMinutes()<<5)|(date.getSeconds()>>1))&0xFFFF;
-  const dd=(((date.getFullYear()-1980)<<9)|((date.getMonth()+1)<<5)|date.getDate())&0xFFFF;
-  const out=new Uint8Array(30+nm.length+n+46+nm.length+22),v=new DataView(out.buffer);let o=0;
-  const hdr=(sig,central)=>{v.setUint32(o,sig,true);o+=4;if(central){v.setUint16(o,20,true);o+=2;}
-    v.setUint16(o,20,true);v.setUint16(o+2,0x0800,true);v.setUint16(o+4,0,true);v.setUint16(o+6,dt,true);v.setUint16(o+8,dd,true);
-    v.setUint32(o+10,crc,true);v.setUint32(o+14,n,true);v.setUint32(o+18,n,true);v.setUint16(o+22,nm.length,true);v.setUint16(o+24,0,true);o+=26;};
-  hdr(0x04034b50,false);out.set(nm,o);o+=nm.length;out.set(data,o);o+=n;
-  const cd=o;hdr(0x02014b50,true);v.setUint16(o,0,true);v.setUint16(o+2,0,true);v.setUint16(o+4,0,true);v.setUint32(o+6,0,true);v.setUint32(o+10,0,true);o+=14;out.set(nm,o);o+=nm.length;
-  const cdLen=o-cd;v.setUint32(o,0x06054b50,true);v.setUint16(o+4,0,true);v.setUint16(o+6,0,true);v.setUint16(o+8,1,true);v.setUint16(o+10,1,true);v.setUint32(o+12,cdLen,true);v.setUint32(o+16,cd,true);v.setUint16(o+20,0,true);
-  return out;
-}
-const isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
-async function logDownload(){
-  if(!LOG||!LOG.recs.length)return;
-  if(LOG.pending)logFinish();
-  let r;try{r=fitFromLog(LOG);}catch(e){rlMsg("FITを作れませんでした："+e.message,"err");return;}
-  const d=new Date(LOG.t0*1000),p=n=>String(n).padStart(2,"0");
-  const name=`ride-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}-${String(LOG.wid).replace(/[^A-Za-z0-9_-]/g,"").slice(0,40)||"workout"}.fit`;
-  let ok=false,saveName=name;
-  if(IN_CLAUDE){
-    if(!DL){rlMsg("まだ保存の準備ができていないか、この画面ではファイルを保存できません。少し待ってもう一度押してみてください。だめならgithub.io版で走るとFITを保存できます。","err");return;}
-    saveName=name.replace(/\.fit$/,".zip");
-    try{await DL.save({filename:saveName,data:zipOne(name,r.bytes,new Date(LOG.t0*1000))});ok=true;}
-    catch(e){const c=e&&e.code;
-      if(c==="declined"){rlMsg("保存をキャンセルしました。");return;}
-      if(c==="rate_limited"){rlMsg("保存の確認がまだ開いています。少し待ってからもう一度押してください。","err");return;}
-      rlMsg("この画面ではファイルを保存できませんでした。github.io版で走るとFITを保存できます。","err");return;}
+  function finish() {
+    if (!S) return null;
+    hideStopButton();
+    if (S.pauseStart) resume();
+    var series = series1Hz();
+    var summary = summarize(series, S.ftp);
+    var fitBytes = buildFit(S, series, summary);
+    var item = {
+      filename: filenameFor(S),
+      name: S.name,
+      ftp: S.ftp,
+      summary: summary,
+      fitBase64: toBase64(fitBytes),
+      queuedAt: new Date().toISOString()
+    };
+    var q = loadQueue();
+    q.push(item);
+    saveQueue(q);
+    try { localStorage.removeItem(AUTOSAVE_KEY); } catch (e) {}
+    var session = S;
+    S = null;
+    showSummary(item, fitBytes);
+    flushQueue().then(function (sent) {
+      setStatus(sent > 0
+        ? '送信完了。Garmin Connect への反映はPC側アップローダーが数十秒〜数分でやるよ。'
+        : '送信できなかったので未送信キューに保存したよ。次回起動時に自動で再送するね。');
+    });
+    return { summary: summary, filename: item.filename, session: session };
   }
-  const blob=new Blob([r.bytes],{type:"application/octet-stream"});
-  if(!ok&&!IN_CLAUDE)try{
-    const file=new File([blob],name,{type:"application/octet-stream"});
-    if(isIOS()&&navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});ok=true;}
-  }catch(e){if(e&&e.name==="AbortError"){rlMsg("保存をキャンセルしました。");return;}}
-  if(!ok&&!IN_CLAUDE){
-    const url=URL.createObjectURL(blob),a=document.createElement("a");
-    a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),60000);ok=true;
+
+  var statusEl = null;
+  function setStatus(text) { if (statusEl) statusEl.textContent = text; }
+
+  function showSummary(item, fitBytes) {
+    if (typeof document === 'undefined') return;
+    var s = item.summary;
+    var mm = Math.floor(s.durationSec / 60), ss = s.durationSec % 60;
+    var box = document.createElement('div');
+    box.style.cssText = 'position:fixed;inset:auto 12px 12px 12px;z-index:9999;background:#111;color:#fff;' +
+      'border-radius:14px;padding:16px;font-family:sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+    box.innerHTML =
+      '<div style="font-weight:700;font-size:18px;margin-bottom:6px">' + escapeHtml(item.name) + ' 完了</div>' +
+      '<div style="line-height:1.7">' +
+      '時間 ' + mm + ':' + ('0' + ss).slice(-2) +
+      ' / 平均 ' + s.avgPower + 'W / NP ' + s.normalizedPower + 'W' +
+      (s.tss !== undefined ? ' / TSS ' + s.tss : '') +
+      (s.avgHeartRate ? ' / 平均心拍 ' + s.avgHeartRate : '') +
+      '</div>' +
+      '<div id="actLogStatus" style="margin:8px 0;opacity:.85">送信中…</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button id="actLogDl" style="flex:1;padding:10px;border-radius:10px;border:0">.fitをダウンロード</button>' +
+      '<button id="actLogGarmin" style="flex:1;padding:10px;border-radius:10px;border:0">Garminインポートを開く</button>' +
+      '<button id="actLogClose" style="padding:10px 14px;border-radius:10px;border:0">閉じる</button>' +
+      '</div>';
+    document.body.appendChild(box);
+    statusEl = box.querySelector('#actLogStatus');
+    box.querySelector('#actLogClose').onclick = function () { box.remove(); };
+    box.querySelector('#actLogGarmin').onclick = function () {
+      window.open('https://connect.garmin.com/modern/import-data', '_blank');
+    };
+    box.querySelector('#actLogDl').onclick = function () {
+      var blob = new Blob([fitBytes], { type: 'application/octet-stream' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = item.filename;
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    };
   }
-  LOG.saved=true;logSave(true);renderLog();
-  const s=r.summary;
-  rlMsg(`${saveName} を保存しました${saveName!==name?"（中に "+name+" が入っています）":""}（${fmtT(s.timer)} · ${s.laps}ラップ${s.avgP!=null?` · 平均${s.avgP}W · NP ${s.np}W`:""}${s.tss!=null?` · TSS ${s.tss}`:""}）。`,"ok");
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  // 起動時に未送信があれば再送を試みる
+  if (typeof window !== 'undefined') {
+    window.addEventListener('load', function () { setTimeout(flushQueue, 3000); });
+  }
+
+  function discard() {
+    S = null;
+    hideStopButton();
+    try { localStorage.removeItem(AUTOSAVE_KEY); } catch (e) {}
+  }
+
+  /* 落ちたあとの復元: 最後のサンプルの直後から一時停止していた扱いにして戻す */
+  function loadAutosave() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(AUTOSAVE_KEY) || 'null'); } catch (e) {}
+    if (!s || !Array.isArray(s.samples) || !s.samples.length || !Array.isArray(s.laps)) return null;
+    var lastT = s.samples.reduce(function (m, x) { return Math.max(m, x.t); }, 0);
+    if (!s.pauseStart) s.pauseStart = s.startTime + (s.pausedTotal || 0) + lastT + 1;
+    s.lastT = lastT;
+    return s;
+  }
+  function restore(s) { S = s; showStopButton(); autosave(); }
+  function setPos(wid, el) { if (S) { S.wid = wid; S.el = el; } }
+
+  var api = {
+    loadAutosave: loadAutosave, restore: restore, setPos: setPos, autosave: autosave,
+    start: start, sample: sample, lap: lap, pause: pause, resume: resume,
+    finish: finish, flushQueue: flushQueue, discard: discard,
+    isRecording: function () { return !!S; },
+    _buildFit: buildFit, _summarize: summarize, _series1Hz: function () { return series1Hz(); },
+    _setSession: function (s) { S = s; }
+  };
+  if (typeof window !== 'undefined') window.ActivityLog = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})();
+
+{let wid=null;try{wid=localStorage.getItem("wid");}catch(e){}
+ setWorkout(WORKOUTS.find(w=>w.id===wid)||WORKOUTS.find(w=>w.id==="sstmed")||WORKOUTS[0]);}
+
+/* ---------- Restore a ride log left by a crash/reload ---------- */
+let PENDING_LOG=null;
+function rlDrop(){PENDING_LOG=null;ActivityLog.discard();$("rlog").hidden=true;}
+function rlShow(){
+  const L=PENDING_LOG;if(!L){$("rlog").hidden=true;return;}
+  const d=new Date(L.startTime*1000);
+  $("rlStat").textContent=`前回の走行ログが残っています（${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,"0")}開始 · ${L.name} · ${fmtT(L.lastT+1)}）`;
+  $("rlResume").hidden=!WORKOUTS.find(x=>x.id===L.wid);
+  $("rlog").hidden=false;
 }
-$("rlEnd").onclick=()=>{if(!LOG)return;if(!confirm("記録を終了してFITを保存しますか？"))return;if(running)stop();logFinish();logDownload();};
-$("rlSave").onclick=()=>logDownload();
-$("rlDiscard").onclick=()=>{if(!LOG)return;if(!confirm(`走行ログ（${logDesc(LOG)}）を破棄します。元に戻せません。`))return;logClear();rlMsg("");};
 $("rlResume").onclick=()=>{
-  if(!LOG)return;
-  const w=WORKOUTS.find(x=>x.id===LOG.wid);
-  if(!w){logFinish();rlMsg("前回のワークアウトが見つからないので、続きからは再開できません。FITを保存してください。","err");return;}
+  const L=PENDING_LOG;if(!L)return;
+  const w=WORKOUTS.find(x=>x.id===L.wid);if(!w)return;
   if(running)stop();
+  PENDING_LOG=null;$("rlog").hidden=true;
   setWorkout(w);try{localStorage.setItem("wid",w.id);}catch(e){}
-  elapsed=Math.min(LOG.el||0,TOTAL-1);cur=-1;lapE=lapT=lapTgtE=0;prevLapW=prevLapTgt=null;$("doneMsg").hidden=true;
+  elapsed=Math.min(Math.max(L.el||0,1),TOTAL-1);cur=-1;lapE=lapT=lapTgtE=0;prevLapW=prevLapTgt=null;$("doneMsg").hidden=true;
   build();render();$("toggle").textContent="再開";
-  LOG.pending=false;logSave(true);renderLog();
-  rlMsg("前回の続きに戻しました。「再開」を押すと同じログに追記します。");
+  ActivityLog.restore(L);
 };
-function logInit(){
-  LOG=logLoad();
-  if(LOG&&!LOG.recs.length){logClear();return;}
-  if(LOG&&!LOG.done){
-    const n=LOG.recs.length;
-    if(LOG.ev[LOG.ev.length-1][1]!==1)LOG.ev.push([LOG.recs[n-1][0]+1,1]);   // page died while riding
-    LOG.pending=true;logSave(true);
-  }
-  renderLog();
-}
-window.addEventListener("pagehide",()=>logSave(true));
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")logSave(true);});
-
-build();render();logInit();
+$("rlSend").onclick=()=>{const L=PENDING_LOG;if(!L)return;PENDING_LOG=null;$("rlog").hidden=true;ActivityLog.restore(L);ActivityLog.finish();};
+$("rlDiscard").onclick=()=>{if(!PENDING_LOG)return;if(!confirm("前回の走行ログを破棄します。元に戻せません。"))return;rlDrop();};
+window.addEventListener("pagehide",()=>ActivityLog.autosave());
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")ActivityLog.autosave();});
+build();render();
+PENDING_LOG=ActivityLog.loadAutosave();rlShow();
 </script>
 
 </body></html>
