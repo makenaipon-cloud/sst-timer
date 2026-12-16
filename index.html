@@ -65,6 +65,11 @@ header{display:flex;justify-content:space-between;align-items:center;gap:12px;fl
 .grow button{padding:10px 12px;font-size:13px}
 .gmsg{margin:0;font-size:12px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
 .gmsg.ok{color:var(--ok)} .gmsg.err{color:var(--high)}
+.rlog{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rlog .rlstat{margin:0;font-size:13px;color:var(--muted);line-height:1.5}
+.rlog .rlstat.rec{color:var(--high);font-weight:700}
+.rlog .rlbtns{display:flex;gap:8px;flex-wrap:wrap}
+.rlog .rlbtns button{padding:10px 12px;font-size:14px;flex:1 1 auto}
 .pklist{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:6px}
 .pklist li button{width:100%;display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;text-align:left;padding:10px 12px;border-radius:10px}
 .pklist li button.cur{border-color:var(--accent)}
@@ -197,6 +202,17 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <button id="toggle" class="go" type="button">スタート</button>
     <button id="skip" type="button">次へ ▶</button>
   </div>
+
+  <section class="rlog" id="rlog" hidden aria-label="走行ログ">
+    <p class="rlstat" id="rlStat"></p>
+    <div class="rlbtns">
+      <button id="rlResume" type="button" hidden>続きから記録</button>
+      <button id="rlEnd" type="button" hidden>終了してFIT保存</button>
+      <button id="rlSave" type="button" hidden>FITを保存</button>
+      <button id="rlDiscard" type="button" hidden>破棄</button>
+    </div>
+    <p class="gmsg" id="rlMsg" hidden></p>
+  </section>
 
   <section class="picker" id="picker" hidden aria-label="ワークアウトを選ぶ">
     <div class="pkhead">
@@ -368,7 +384,7 @@ function onCPS(e){
 }
 function onFTMS(e){
   const v=e.target.value;const f=v.getUint16(0,true);let o=2;
-  if(!(f&0x01))o+=2; if(f&0x02)o+=2;
+  if(!(f&0x01)){SRC.tr.spd=v.getUint16(2,true);SRC.tr.spdAt=performance.now();o+=2;} if(f&0x02)o+=2;
   if(f&0x04){setCad("tr",Math.round(v.getUint16(o,true)/2));o+=2;}
   if(f&0x08)o+=2; if(f&0x10)o+=3; if(f&0x20)o+=2;
   if(f&0x40)pushPower("tr",v.getInt16(o,true));
@@ -565,17 +581,18 @@ function tick(){
   if(!running)return;
   const now=performance.now(),dt=(now-last)/1000;elapsed+=dt;last=now;
   if(liveSrc&&SRC[liveSrc].inst!=null&&dt<2){lapE+=SRC[liveSrc].inst*dt;lapT+=dt;lapTgtE+=target*dt;}
-  if(elapsed>=TOTAL){elapsed=TOTAL;render();stop();$("doneMsg").hidden=false;$("toggle").textContent="リセット";beep(660,0.6);return;}
-  render();
+  if(elapsed>=TOTAL){elapsed=TOTAL;render();logSample();stop();logFinish();$("doneMsg").hidden=false;$("toggle").textContent="リセット";beep(660,0.6);return;}
+  render();logSample();
 }
 async function start(){
   unlockAudio();
   if(elapsed>=TOTAL){elapsed=0;cur=-1;$("doneMsg").hidden=true;}
+  if(!logBegin())return;
   try{wake=await navigator.wakeLock?.request("screen");}catch(e){}
   running=true;last=performance.now();$("toggle").textContent="一時停止";
-  clearInterval(timer);timer=setInterval(tick,200);
+  clearInterval(timer);timer=setInterval(tick,200);renderLog();
 }
-function stop(){running=false;clearInterval(timer);$("toggle").textContent="再開";try{wake?.release();}catch(e){}wake=null;}
+function stop(){const was=running;running=false;clearInterval(timer);if(was)logPause();$("toggle").textContent="再開";try{wake?.release();}catch(e){}wake=null;}
 $("toggle").onclick=()=>running?stop():start();
 $("skip").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=i+1<S.length?starts[i+1]:TOTAL-0.5;render();};
 $("back").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=(elapsed-starts[i]>3||i===0)?starts[i]:starts[i-1];render();};
@@ -664,6 +681,7 @@ $("pkList").onclick=e=>{
 $("dtGo").onclick=()=>{
   const w=dtW;if(!w)return;
   if(running)stop();
+  if(LOG&&!LOG.done&&!LOG.pending&&LOG.recs.length)logFinish();
   setWorkout(w);try{localStorage.setItem("wid",w.id);}catch(e){}
   elapsed=0;cur=-1;lapE=lapT=lapTgtE=0;prevLapW=prevLapTgt=null;$("doneMsg").hidden=true;$("toggle").textContent="スタート";
   build();render();$("detail").hidden=true;$("picker").hidden=true;
@@ -741,7 +759,252 @@ $("gPush").onclick=async()=>{
 };
 {let wid=null;try{wid=localStorage.getItem("wid");}catch(e){}
  setWorkout(WORKOUTS.find(w=>w.id===wid)||WORKOUTS.find(w=>w.id==="sstmed")||WORKOUTS[0]);}
-build();render();
+/* ---------- FIT encoder (no library): file_id, device_info, event, record, lap, session, activity ---------- */
+// L = {t0, tz, ftp, recs:[[unixSec, watts|null, rpm|null, speed(0.01km/h)|null, stepIdx]], ev:[[unixSec, 0=start|1=stop]]}
+const FIT_EPOCH=631065600;
+const FIT_CRC=[0x0000,0xCC01,0xD801,0x1400,0xF001,0x3C00,0x2800,0xE401,0xA001,0x6C00,0x7800,0xB401,0x5000,0x9C01,0x8801,0x4400];
+function fitCrc(bytes,crc){
+  crc=crc||0;
+  for(let i=0;i<bytes.length;i++){const b=bytes[i];let t=FIT_CRC[crc&0xF];crc=(crc>>4)&0x0FFF;crc=crc^t^FIT_CRC[b&0xF];t=FIT_CRC[crc&0xF];crc=(crc>>4)&0x0FFF;crc=crc^t^FIT_CRC[(b>>4)&0xF];}
+  return crc;
+}
+function fitNP(ps){
+  if(!ps.length)return null;
+  if(ps.length<30)return Math.round(ps.reduce((a,b)=>a+b,0)/ps.length);
+  let sum=0,acc=0,n=0;
+  for(let i=0;i<ps.length;i++){sum+=ps[i];if(i>=30)sum-=ps[i-30];if(i>=29){acc+=Math.pow(sum/30,4);n++;}}
+  return Math.round(Math.pow(acc/n,0.25));
+}
+function fitStats(rs){
+  const ps=rs.map(r=>r[1]).filter(v=>v!=null), cs=rs.map(r=>r[2]).filter(v=>v!=null), ss=rs.map(r=>r[3]).filter(v=>v!=null);
+  const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null, max=a=>a.length?Math.max(...a):null;
+  return {
+    avgP:mean(ps)==null?null:Math.round(mean(ps)), maxP:max(ps),
+    avgC:mean(cs)==null?null:Math.round(mean(cs)), maxC:max(cs),
+    avgS:mean(ss)==null?null:mean(ss)/360, maxS:max(ss)==null?null:max(ss)/360,   // m/s
+    np:ps.length?fitNP(rs.map(r=>r[1]||0)):null
+  };
+}
+function fitFromLog(L){
+  const recs=L.recs.slice().sort((a,b)=>a[0]-b[0]);
+  if(!recs.length)throw new Error("記録がありません");
+  const B=[], ft=t=>t-FIT_EPOCH;
+  const INV={0x00:0xFF,0x02:0xFF,0x84:0xFFFF,0x86:0xFFFFFFFF,0x8C:0};
+  const MAXV={0x00:0xFE,0x02:0xFE,0x84:0xFFFE,0x86:0xFFFFFFFE,0x8C:0xFFFFFFFF};
+  const DEF={};
+  function def(local,global,fields){
+    DEF[local]=fields;
+    B.push(0x40|local,0,0,global&255,(global>>8)&255,fields.length);
+    for(const f of fields)B.push(f[0],f[1],f[2]);
+  }
+  function put(local,vals){
+    const fields=DEF[local];B.push(local);
+    fields.forEach((f,i)=>{
+      let v=vals[i];
+      if(v==null||!isFinite(v))v=INV[f[2]];else v=Math.max(0,Math.min(MAXV[f[2]],Math.round(v)));
+      for(let k=0;k<f[1];k++)B.push(Math.floor(v/Math.pow(256,k))&255);
+    });
+  }
+  const U8=0x02,U16=0x84,U32=0x86,U32Z=0x8C,EN=0x00;
+  const tStart=recs[0][0], tEnd=recs[recs.length-1][0]+1;
+  const hasSpd=recs.some(r=>r[3]!=null);
+
+  // file_id + device_info
+  def(0,0,[[0,1,EN],[1,2,U16],[2,2,U16],[3,4,U32Z],[4,4,U32]]);
+  put(0,[4,255,0,(L.t0%2147483647)||1,ft(L.t0)]);
+  def(1,23,[[253,4,U32],[0,1,U8],[2,2,U16],[4,2,U16],[5,2,U16]]);
+  put(1,[ft(tStart),0,255,0,100]);
+
+  // events + records in time order (start events before, stop events after a record of the same second)
+  def(2,21,[[253,4,U32],[0,1,EN],[1,1,EN],[4,1,U8]]);
+  const recFields=[[253,4,U32],[7,2,U16],[4,1,U8]];
+  if(hasSpd)recFields.push([6,2,U16],[5,4,U32]);
+  def(3,20,recFields);
+  const evs=(L.ev||[]).slice();
+  if(!evs.length||evs[0][1]!==0)evs.unshift([tStart,0]);
+  if(evs[evs.length-1][1]!==1)evs.push([tEnd,1]);
+  const items=[];
+  for(const e of evs)items.push([Math.max(tStart,Math.min(e[0],tEnd)),e[1]===0?0:2,e]);
+  recs.forEach(r=>items.push([r[0],1,r]));
+  items.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  let dist=0;const distAt=[];
+  for(const it of items){
+    if(it[1]!==1){put(2,[ft(it[0]),0,it[1]===0?0:4,0]);continue;}
+    const r=it[2];
+    if(hasSpd){if(r[3]!=null)dist+=r[3]/360;distAt.push(dist);put(3,[ft(r[0]),r[1],r[2],r[3]==null?null:r[3]/0.36,dist*100]);}
+    else put(3,[ft(r[0]),r[1],r[2]]);
+  }
+
+  // laps: split whenever the workout step changes
+  const laps=[];
+  recs.forEach((r,i)=>{const lp=laps[laps.length-1];if(!lp||lp.step!==r[4])laps.push({step:r[4],from:i,to:i});else lp.to=i;});
+  def(4,19,[[254,2,U16],[253,4,U32],[0,1,EN],[1,1,EN],[2,4,U32],[7,4,U32],[8,4,U32],[9,4,U32],[13,2,U16],[14,2,U16],[17,1,U8],[18,1,U8],[19,2,U16],[20,2,U16],[33,2,U16],[24,1,EN],[25,1,EN],[39,1,EN]]);
+  laps.forEach((lp,i)=>{
+    const rs=recs.slice(lp.from,lp.to+1), st=fitStats(rs);
+    const s=rs[0][0], e=i<laps.length-1?recs[laps[i+1].from][0]:tEnd;
+    const d=hasSpd?(distAt[lp.to]-(lp.from?distAt[lp.from-1]:0)):null;
+    put(4,[i,ft(e),9,1,ft(s),(e-s)*1000,rs.length*1000,d==null?null:d*100,st.avgS==null?null:st.avgS*1000,st.maxS==null?null:st.maxS*1000,st.avgC,st.maxC,st.avgP,st.maxP,rs.length>=30?st.np:null,i<laps.length-1?0:7,2,6]);
+  });
+
+  // session + activity
+  const S=fitStats(recs), timer=recs.length, ftp=L.ftp||null;
+  const IF=S.np&&ftp?S.np/ftp:null, tss=IF?timer*S.np*IF/(ftp*3600)*100:null;
+  def(5,18,[[254,2,U16],[253,4,U32],[0,1,EN],[1,1,EN],[2,4,U32],[5,1,EN],[6,1,EN],[7,4,U32],[8,4,U32],[9,4,U32],[14,2,U16],[15,2,U16],[18,1,U8],[19,1,U8],[20,2,U16],[21,2,U16],[34,2,U16],[35,2,U16],[36,2,U16],[45,2,U16],[25,2,U16],[26,2,U16],[28,1,EN]]);
+  put(5,[0,ft(tEnd),8,1,ft(tStart),2,6,(tEnd-tStart)*1000,timer*1000,hasSpd?dist*100:null,S.avgS==null?null:S.avgS*1000,S.maxS==null?null:S.maxS*1000,S.avgC,S.maxC,S.avgP,S.maxP,S.np,tss==null?null:tss*10,IF==null?null:IF*1000,ftp,0,laps.length,0]);
+  def(6,34,[[253,4,U32],[0,4,U32],[1,2,U16],[2,1,EN],[3,1,EN],[4,1,EN],[5,4,U32]]);
+  put(6,[ft(tEnd),timer*1000,1,0,26,1,ft(tEnd)+(L.tz||0)]);
+
+  const size=B.length, H=[14,0x20,2132&255,2132>>8,size&255,(size>>8)&255,(size>>16)&255,(size>>>24)&255,46,70,73,84];
+  const hc=fitCrc(H);H.push(hc&255,hc>>8);
+  const out=new Uint8Array(14+size+2);out.set(H,0);out.set(B,14);
+  const c=fitCrc(out.subarray(0,14+size));out[14+size]=c&255;out[15+size]=c>>8;
+  return {bytes:out,summary:{laps:laps.length,records:recs.length,timer,elapsed:tEnd-tStart,avgP:S.avgP,np:S.np,tss:tss==null?null:Math.round(tss*10)/10,dist:hasSpd?dist:null}};
+}
+
+/* ---------- Ride log: 1 Hz recording while running, laps per workout step, localStorage backup ---------- */
+const LOG_KEY="rideLog";
+let LOG=null, logLastSave=0;
+const nowSec=()=>Math.floor(Date.now()/1000);
+function logLoad(){try{const j=JSON.parse(localStorage.getItem(LOG_KEY)||"null");if(j&&j.v===1&&Array.isArray(j.recs)&&Array.isArray(j.ev))return j;}catch(e){}return null;}
+function logSave(force){
+  if(!LOG)return;
+  const now=Date.now();if(!force&&now-logLastSave<5000)return;
+  logLastSave=now;
+  try{localStorage.setItem(LOG_KEY,JSON.stringify(LOG));}catch(e){rlMsg("端末に記録をバックアップできませんでした（保存容量が足りない可能性があります）。終わったら早めにFITを保存してください。","err");}
+}
+function logClear(){LOG=null;try{localStorage.removeItem(LOG_KEY);}catch(e){}renderLog();}
+// called right before the timer starts; returns false to cancel the start
+function logBegin(){
+  if(LOG&&!LOG.done&&!LOG.pending){LOG.ev.push([nowSec(),0]);logSave(true);renderLog();return true;}
+  if(LOG&&(LOG.pending||LOG.done)&&!LOG.saved&&LOG.recs.length>=30&&!confirm(`前回の走行ログ（${logDesc(LOG)}）をまだFIT保存していません。破棄して新しく記録を始めますか？\n（続きから記録したいときは「続きから記録」を押してください）`))return false;
+  const t=nowSec();
+  LOG={v:1,t0:t,tz:-new Date().getTimezoneOffset()*60,wid:W_CUR.id,wname:W_CUR.name,ftp,recs:[],ev:[[t,0]],el:elapsed,done:false,saved:false};
+  rlMsg("");logSave(true);renderLog();return true;
+}
+function logSample(){
+  if(!LOG||LOG.done||!running)return;
+  const t=nowSec(), n=LOG.recs.length, lastT=n?LOG.recs[n-1][0]:null;
+  let lastStart=LOG.ev[0][0];for(const e of LOG.ev)if(e[1]===0)lastStart=e[0];
+  if(lastT!==null&&t<=lastT)return;
+  const pnow=performance.now();
+  const p=liveSrc&&SRC[liveSrc].inst!=null?Math.max(0,Math.round(SRC[liveSrc].inst)):null;
+  const c=cadence;
+  const s=SRC.tr.spd!=null&&pnow-SRC.tr.spdAt<3000?SRC.tr.spd:null;
+  const step=stepAt(Math.min(elapsed,TOTAL-0.001));
+  // fill seconds the browser skipped (throttled tab) so 1 record = 1 riding second
+  let from=(lastT===null||lastT<lastStart)?t:Math.max(lastT+1,t-60);
+  for(let k=from;k<=t;k++)LOG.recs.push([k,p,c,s,step]);
+  LOG.el=elapsed;
+  logSave(false);renderLog();
+}
+function logPause(){if(LOG&&!LOG.done){LOG.ev.push([nowSec(),1]);LOG.el=elapsed;logSave(true);renderLog();}}
+function logFinish(){
+  if(!LOG||LOG.done)return;
+  if(LOG.ev[LOG.ev.length-1][1]!==1){const n=LOG.recs.length;LOG.ev.push([n?LOG.recs[n-1][0]+1:nowSec(),1]);}
+  LOG.done=true;LOG.pending=false;
+  if(!LOG.recs.length){logClear();return;}
+  logSave(true);renderLog();
+}
+function logDesc(L){
+  const d=new Date(L.t0*1000);
+  return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,"0")}開始 · ${L.wname} · ${fmtT(L.recs.length)}`;
+}
+function rlMsg(t,cls){const el=$("rlMsg");el.textContent=t||"";el.hidden=!t;el.className="gmsg"+(cls?" "+cls:"");}
+function renderLog(){
+  const box=$("rlog");
+  if(!LOG){box.hidden=true;return;}
+  box.hidden=false;
+  let laps=0,prev=null;for(const r of LOG.recs){if(r[4]!==prev){laps++;prev=r[4];}}
+  const dur=fmtT(LOG.recs.length);
+  let st;
+  if(LOG.pending)st=`前回の走行ログが残っています（${logDesc(LOG)}）`;
+  else if(!LOG.done)st=(running?"● 記録中":"一時停止中（記録も止めています）")+` · ${dur} · ${laps}ラップ`;
+  else st=`走行ログ ${dur} · ${laps}ラップ`+(LOG.saved?" · 保存済み":"");
+  $("rlStat").textContent=st;
+  $("rlStat").classList.toggle("rec",!!(running&&LOG&&!LOG.done));
+  $("rlResume").hidden=!LOG.pending;
+  $("rlEnd").hidden=!!(LOG.done||LOG.pending);
+  $("rlSave").hidden=!(LOG.done||LOG.pending);
+  $("rlSave").textContent=LOG.saved?"もう一度FITを保存":"FITを保存";
+  $("rlDiscard").hidden=!(LOG.done||LOG.pending);
+}
+/* claude.ai artifact view: files go through the downloads capability (.fit isn't on its list, so it's zipped) */
+const IN_CLAUDE=!!(window.claude&&typeof window.claude.use==="function");
+let DL=null;
+if(IN_CLAUDE){try{window.claude.use("downloads").then(d=>{DL=d;}).catch(()=>{});}catch(e){}}
+function crc32(b){let c=~0;for(let i=0;i<b.length;i++){c^=b[i];for(let k=0;k<8;k++)c=(c>>>1)^(0xEDB88320&-(c&1));}return ~c>>>0;}
+function zipOne(name,data,date){
+  const nm=new TextEncoder().encode(name),crc=crc32(data),n=data.length;
+  const dt=((date.getHours()<<11)|(date.getMinutes()<<5)|(date.getSeconds()>>1))&0xFFFF;
+  const dd=(((date.getFullYear()-1980)<<9)|((date.getMonth()+1)<<5)|date.getDate())&0xFFFF;
+  const out=new Uint8Array(30+nm.length+n+46+nm.length+22),v=new DataView(out.buffer);let o=0;
+  const hdr=(sig,central)=>{v.setUint32(o,sig,true);o+=4;if(central){v.setUint16(o,20,true);o+=2;}
+    v.setUint16(o,20,true);v.setUint16(o+2,0x0800,true);v.setUint16(o+4,0,true);v.setUint16(o+6,dt,true);v.setUint16(o+8,dd,true);
+    v.setUint32(o+10,crc,true);v.setUint32(o+14,n,true);v.setUint32(o+18,n,true);v.setUint16(o+22,nm.length,true);v.setUint16(o+24,0,true);o+=26;};
+  hdr(0x04034b50,false);out.set(nm,o);o+=nm.length;out.set(data,o);o+=n;
+  const cd=o;hdr(0x02014b50,true);v.setUint16(o,0,true);v.setUint16(o+2,0,true);v.setUint16(o+4,0,true);v.setUint32(o+6,0,true);v.setUint32(o+10,0,true);o+=14;out.set(nm,o);o+=nm.length;
+  const cdLen=o-cd;v.setUint32(o,0x06054b50,true);v.setUint16(o+4,0,true);v.setUint16(o+6,0,true);v.setUint16(o+8,1,true);v.setUint16(o+10,1,true);v.setUint32(o+12,cdLen,true);v.setUint32(o+16,cd,true);v.setUint16(o+20,0,true);
+  return out;
+}
+const isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+async function logDownload(){
+  if(!LOG||!LOG.recs.length)return;
+  if(LOG.pending)logFinish();
+  let r;try{r=fitFromLog(LOG);}catch(e){rlMsg("FITを作れませんでした："+e.message,"err");return;}
+  const d=new Date(LOG.t0*1000),p=n=>String(n).padStart(2,"0");
+  const name=`ride-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}-${String(LOG.wid).replace(/[^A-Za-z0-9_-]/g,"").slice(0,40)||"workout"}.fit`;
+  let ok=false,saveName=name;
+  if(IN_CLAUDE){
+    if(!DL){rlMsg("まだ保存の準備ができていないか、この画面ではファイルを保存できません。少し待ってもう一度押してみてください。だめならgithub.io版で走るとFITを保存できます。","err");return;}
+    saveName=name.replace(/\.fit$/,".zip");
+    try{await DL.save({filename:saveName,data:zipOne(name,r.bytes,new Date(LOG.t0*1000))});ok=true;}
+    catch(e){const c=e&&e.code;
+      if(c==="declined"){rlMsg("保存をキャンセルしました。");return;}
+      if(c==="rate_limited"){rlMsg("保存の確認がまだ開いています。少し待ってからもう一度押してください。","err");return;}
+      rlMsg("この画面ではファイルを保存できませんでした。github.io版で走るとFITを保存できます。","err");return;}
+  }
+  const blob=new Blob([r.bytes],{type:"application/octet-stream"});
+  if(!ok&&!IN_CLAUDE)try{
+    const file=new File([blob],name,{type:"application/octet-stream"});
+    if(isIOS()&&navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});ok=true;}
+  }catch(e){if(e&&e.name==="AbortError"){rlMsg("保存をキャンセルしました。");return;}}
+  if(!ok&&!IN_CLAUDE){
+    const url=URL.createObjectURL(blob),a=document.createElement("a");
+    a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);ok=true;
+  }
+  LOG.saved=true;logSave(true);renderLog();
+  const s=r.summary;
+  rlMsg(`${saveName} を保存しました${saveName!==name?"（中に "+name+" が入っています）":""}（${fmtT(s.timer)} · ${s.laps}ラップ${s.avgP!=null?` · 平均${s.avgP}W · NP ${s.np}W`:""}${s.tss!=null?` · TSS ${s.tss}`:""}）。`,"ok");
+}
+$("rlEnd").onclick=()=>{if(!LOG)return;if(!confirm("記録を終了してFITを保存しますか？"))return;if(running)stop();logFinish();logDownload();};
+$("rlSave").onclick=()=>logDownload();
+$("rlDiscard").onclick=()=>{if(!LOG)return;if(!confirm(`走行ログ（${logDesc(LOG)}）を破棄します。元に戻せません。`))return;logClear();rlMsg("");};
+$("rlResume").onclick=()=>{
+  if(!LOG)return;
+  const w=WORKOUTS.find(x=>x.id===LOG.wid);
+  if(!w){logFinish();rlMsg("前回のワークアウトが見つからないので、続きからは再開できません。FITを保存してください。","err");return;}
+  if(running)stop();
+  setWorkout(w);try{localStorage.setItem("wid",w.id);}catch(e){}
+  elapsed=Math.min(LOG.el||0,TOTAL-1);cur=-1;lapE=lapT=lapTgtE=0;prevLapW=prevLapTgt=null;$("doneMsg").hidden=true;
+  build();render();$("toggle").textContent="再開";
+  LOG.pending=false;logSave(true);renderLog();
+  rlMsg("前回の続きに戻しました。「再開」を押すと同じログに追記します。");
+};
+function logInit(){
+  LOG=logLoad();
+  if(LOG&&!LOG.recs.length){logClear();return;}
+  if(LOG&&!LOG.done){
+    const n=LOG.recs.length;
+    if(LOG.ev[LOG.ev.length-1][1]!==1)LOG.ev.push([LOG.recs[n-1][0]+1,1]);   // page died while riding
+    LOG.pending=true;logSave(true);
+  }
+  renderLog();
+}
+window.addEventListener("pagehide",()=>logSave(true));
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")logSave(true);});
+
+build();render();logInit();
 </script>
 
 </body></html>
