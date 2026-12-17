@@ -581,6 +581,13 @@ $("trAll").onclick=()=>linkDevice("tr",true);
 $("pmAll").onclick=()=>linkDevice("pm",true);
 $("hrBtn").onclick=()=>linkDevice("hr");
 $("hrAll").onclick=()=>linkDevice("hr",true);
+// 仮想スピード（km/h）: パワーから平坦・無風の巡航速度を出す（システム重量75kg, CdA 0.30, Crr 0.004, 駆動ロス2.5%）
+function virtualKmh(w){
+  if(w==null||isNaN(w))return null; if(w<=0)return 0;
+  const crrF=0.004*75*9.81, k=0.5*1.2*0.30, P=w*0.975; let v=10;
+  for(let i=0;i<30;i++){const f=crrF*v+k*v*v*v-P, d=crrF+3*k*v*v; v-=f/d; if(v<0.1)v=0.1;}
+  return v*3.6;
+}
 function avg(s){return s.samples.length?Math.round(s.samples.reduce((a,x)=>a+x[1],0)/s.samples.length):null;}
 function renderLive(){
   const now=performance.now();
@@ -641,7 +648,7 @@ function tick(){
   if(!running)return;
   const now=performance.now(),dt=(now-last)/1000;elapsed+=dt;last=now;
   if(liveSrc&&SRC[liveSrc].inst!=null&&dt<2){lapE+=SRC[liveSrc].inst*dt;lapT+=dt;lapTgtE+=target*dt;}
-  ActivityLog.sample({power:liveSrc?SRC[liveSrc].inst:null,cadence:cadence,heartRate:heartRate,speedKmh:(SRC.tr.spd!=null&&now-SRC.tr.spdAt<3000)?SRC.tr.spd/100:null});ActivityLog.setPos(W_CUR&&W_CUR.id,elapsed);
+  ActivityLog.sample({power:liveSrc?SRC[liveSrc].inst:null,cadence:cadence,heartRate:heartRate,speedKmh:virtualKmh(liveSrc?SRC[liveSrc].inst:null)});ActivityLog.setPos(W_CUR&&W_CUR.id,elapsed);
   if(elapsed>=TOTAL){elapsed=TOTAL;render();ActivityLog.finish();stop();$("doneMsg").hidden=false;$("toggle").textContent="リセット";beep(660,0.6);return;}
   render();
 }
