@@ -133,7 +133,7 @@ html{touch-action:manipulation}
 .profile div.done{opacity:.2}
 .profile div.cur{opacity:1}
 .cursor{position:absolute;top:0;bottom:0;width:2px;background:var(--fg);left:8px}
-.total{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.total{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .total b{font-family:var(--num);font-size:20px;color:var(--fg);font-weight:600}
 .controls{display:grid;grid-template-columns:1fr 2fr 1fr;gap:10px}
 button{font-family:var(--body);font-weight:700;font-size:15px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:12px;padding:16px 8px;cursor:pointer}
@@ -178,7 +178,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <div class="next"><span>次: <b id="next">—</b></span><span id="nextW"></span></div>
 
   <div class="profile" id="profile"><div class="cursor" id="cursor"></div></div>
-  <div class="total"><span>経過 <b id="elapsed">0:00</b></span><span>TSS <b id="liveTss">0.0</b></span><span>残り <b id="remain">85:00</b></span></div>
+  <div class="total"><span>経過 <b id="elapsed">0:00</b></span><span>TSS <b id="liveTss">0.0</b></span><span title="トレーニングエフェクト（有酸素 / 無酸素）">TE 有 <b id="liveTeA">0.0</b> 無 <b id="liveTeN">0.0</b></span><span>残り <b id="remain">85:00</b></span></div>
 
   <div class="bt">
     <div class="dev"><button id="pmBtn" type="button">パワーメーターを接続</button><span><i class="dot" id="pmDot"></i><span id="pmName">未接続</span></span></div>
@@ -656,7 +656,7 @@ $("skip").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=i+1<S.lengt
 $("back").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=(elapsed-starts[i]>3||i===0)?starts[i]:starts[i-1];render();};
 $("ftp").oninput=e=>{const v=+e.target.value;if(v>=100&&v<=500){ftp=v;try{localStorage.setItem("ftp",v);}catch(e){}setWorkout(W_CUR);build();cur=-1;render();}};
 $("myftp").oninput=e=>{const v=+e.target.value;if(v>=100&&v<=500){myFtp=v;try{localStorage.setItem("myFtp",v);}catch(e){}}};
-setInterval(()=>{const el=$("liveTss");if(!el)return;const ls=ActivityLog.liveSummary&&ActivityLog.liveSummary();el.textContent=ls&&ls.tss!==undefined?ls.tss.toFixed(1):"0.0";},1000);
+setInterval(()=>{const el=$("liveTss");if(!el)return;const ls=ActivityLog.liveSummary&&ActivityLog.liveSummary();el.textContent=ls&&ls.tss!==undefined?ls.tss.toFixed(1):"0.0";const a=$("liveTeA"),b=$("liveTeN");if(a)a.textContent=ls&&ls.aerobicTE!==undefined?ls.aerobicTE.toFixed(1):"0.0";if(b)b.textContent=ls&&ls.anaerobicTE!==undefined?ls.anaerobicTE.toFixed(1):"0.0";},1000);
 document.addEventListener("visibilitychange",async()=>{if(document.visibilityState==="visible"){if(ac&&ac.state!=="running")ac.resume();if(running){try{wake=await navigator.wakeLock?.request("screen");}catch(e){}}}});
 setInterval(renderLive,1000);
 /* ---------- Workout picker ---------- */
