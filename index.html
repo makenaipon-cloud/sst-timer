@@ -109,7 +109,25 @@ html{touch-action:manipulation}
 .hrbox{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:12px}
 .hrbox i{font-style:normal;color:var(--high);font-size:18px}
 .hrbox b{font-family:var(--num);font-weight:800;font-size:clamp(34px,10vw,48px);line-height:1;color:var(--fg);font-variant-numeric:tabular-nums}
-.clock{font-family:var(--num);font-weight:600;font-size:clamp(52px,16vw,80px);line-height:1;font-variant-numeric:tabular-nums}
+.clock{font-family:var(--num);font-weight:600;font-size:clamp(52px,18vw,80px);line-height:.9;font-variant-numeric:tabular-nums}
+.pw .pwr{text-align:right}
+.gauge{position:relative;height:16px;border-radius:8px;background:linear-gradient(to right,var(--low) 0 37.5%,var(--ok) 37.5% 62.5%,var(--high) 62.5% 100%);opacity:.9;margin-top:6px}
+.gauge .needle{position:absolute;top:-4px;bottom:-4px;width:4px;margin-left:-2px;border-radius:2px;background:var(--fg);box-shadow:0 0 0 2px var(--bg);left:50%;transition:left .4s}
+.gauge .needle[hidden]{display:none}
+.gcap{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.gcap b{font-family:var(--num);font-size:20px;font-weight:800;color:var(--zc,var(--fg))}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tiles>div{background:var(--panel);border-radius:12px;padding:8px 6px;text-align:center;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px}
+.tiles .cap{letter-spacing:.06em}.tiles .cap i{font-style:normal;color:var(--high)}
+.tiles b{font-family:var(--num);font-weight:800;font-size:clamp(30px,9vw,40px);line-height:1;font-variant-numeric:tabular-nums}
+.tiles small{font-size:12px;color:var(--muted);margin-left:4px;font-variant-numeric:tabular-nums}
+.upnext{display:flex;flex-direction:column;gap:6px}
+.gmid{text-align:center}
+.lapsC{padding-top:6px}.lapsC>div{flex-wrap:nowrap}.lapsC .cap{width:auto;white-space:nowrap}.lapsC b{font-size:24px}
+.upnext ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.upnext li{display:flex;justify-content:space-between;gap:10px;background:var(--panel);border-radius:10px;padding:7px 12px;font-size:14px;border-left:4px solid var(--zc,var(--line))}
+.upnext li span:last-child{color:var(--muted);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.upnext li span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--zc,var(--fg))}
 .next{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted);padding:0 2px}
@@ -134,7 +152,7 @@ html{touch-action:manipulation}
 .ergadj span{font-family:var(--num);font-size:26px;min-width:76px;text-align:center;font-variant-numeric:tabular-nums}
 .ergnow{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
 .msg{font-size:12px;color:var(--muted);line-height:1.6;background:var(--panel);border-radius:8px;padding:10px 12px}
-.profile{position:relative;height:84px;display:flex;align-items:flex-end;gap:0;background:var(--panel);border-radius:10px;padding:8px 8px 0;overflow:hidden}
+.profile{position:relative;height:64px;display:flex;align-items:flex-end;gap:0;background:var(--panel);border-radius:10px;padding:8px 8px 0;overflow:hidden}
 .profile div.seg{flex-shrink:0;border-radius:2px 2px 0 0;opacity:.45}
 .profile div.done{opacity:.2}
 .profile div.cur{opacity:1}
@@ -159,21 +177,29 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <span style="display:flex;gap:10px;flex-wrap:wrap"><label class="ftp" for="myftp">自分FTP <input id="myftp" type="number" inputmode="numeric" value="268" min="100" max="500"></label><label class="ftp" for="ftp">メニューFTP <input id="ftp" type="number" inputmode="numeric" value="268" min="100" max="500"></label></span>
   </header>
 
+  <div class="profile" id="profile"><div class="cursor" id="cursor"></div></div>
+
   <section class="now" id="now">
     <div class="label"><b id="name">ウォームアップ</b><span id="idx">1 / 23</span></div>
     <div class="reps" id="reps" hidden><b id="repNo"></b><span id="repLeft"></span></div>
     <div class="pw">
-      <div><div class="cap">目標</div><div class="watts"><span id="watts">134</span><small>W</small></div></div>
       <div><div class="cap" id="liveCap">実測 3秒平均</div><div class="watts live" id="liveBox"><span id="live">---</span><small>W</small></div></div>
+      <div class="pwr"><div class="cap">ステップ残り</div><div class="clock" id="clock">10:00</div></div>
     </div>
-    <div class="sub"><span id="pct">50% FTP</span>　<span id="cad"></span></div>
-    <div class="laps">
+    <div class="gauge" aria-hidden="true"><i class="needle" id="needle" hidden></i></div>
+    <div class="gcap"><span>低い</span><span class="gmid">目標 <b id="watts">134</b>W　<span id="pct">50% FTP</span></span><span>高い</span></div>
+    <div class="bar"><i id="bar"></i></div>
+    <div class="laps lapsC">
       <div><span class="cap">ラップ平均</span><b id="lapAvg">---</b><small>W</small></div>
       <div><span class="cap">前ラップ</span><b id="prevLap">---</b><small>W</small><span class="prevTgt" id="prevTgt"></span></div>
     </div>
-    <div class="clockrow"><div class="clock" id="clock">10:00</div><div class="hrbox" title="心拍数"><i>♥</i><b id="hrBig">---</b><small>bpm</small></div></div>
-    <div class="bar"><i id="bar"></i></div>
   </section>
+
+  <div class="tiles">
+    <div title="心拍数"><span class="cap"><i>♥</i> 心拍</span><b id="hrBig">---</b></div>
+    <div><span class="cap">ケイデンス</span><b id="cad">---</b></div>
+    <div title="TSS と トレーニングエフェクト（有酸素 / 無酸素）"><span class="cap">TSS · TE</span><span><b id="liveTss">0.0</b><small><span id="liveTeA">0.0</span>/<span id="liveTeN">0.0</span></small></span></div>
+  </div>
 
   <div class="controls">
     <button id="back" type="button">◀ 戻る</button>
@@ -181,10 +207,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <button id="skip" type="button">次へ ▶</button>
   </div>
 
-  <div class="next"><span>次: <b id="next">—</b></span><span id="nextW"></span></div>
+  <div class="upnext"><span class="cap">この先</span><ol id="upList"></ol></div>
 
-  <div class="profile" id="profile"><div class="cursor" id="cursor"></div></div>
-  <div class="total"><span>経過 <b id="elapsed">0:00</b></span><span>TSS <b id="liveTss">0.0</b></span><span title="トレーニングエフェクト（有酸素 / 無酸素）">TE 有 <b id="liveTeA">0.0</b> 無 <b id="liveTeN">0.0</b></span><span>残り <b id="remain">85:00</b></span></div>
+  <div class="total"><span>経過 <b id="elapsed">0:00</b></span><span>残り <b id="remain">85:00</b></span></div>
 
   <div class="bt">
     <div class="devs"><div class="dev"><button id="pmBtn" type="button">Power</button><span><i class="dot" id="pmDot"></i><span id="pmName">未接続</span></span></div><div class="dev"><button id="hrBtn" type="button">Heart Rate</button><span><i class="dot" id="hrDot"></i><span id="hrName">未接続</span></span></div><div class="dev"><button id="trBtn" type="button">Trainer</button><span><i class="dot" id="trDot"></i><span id="trName">未接続</span></span></div></div>
@@ -325,6 +350,19 @@ function repMap(S){
     const nx=set[ri+1];if(nx)for(let k=r.b+1;k<nx.a;k++)map[k]={set:si+1,sets:kept.length,rep:ri+1,reps:set.length,work:false};
   }));
   return map;
+}
+function renderUpcoming(i){
+  const ul=$("upList");if(!ul)return;
+  const items=S.slice(i+1,i+4),frag=document.createDocumentFragment();
+  if(!items.length){const li=document.createElement("li"),a=document.createElement("span");a.textContent="終了";li.append(a,document.createElement("span"));frag.appendChild(li);}
+  items.forEach((n,k)=>{
+    const m=REPS[i+1+k],li=document.createElement("li"),a=document.createElement("span"),b=document.createElement("span");
+    if(n[2]!=null)li.style.setProperty("--zc",`var(${zone(Math.round((n[2]+n[3])/2))})`);
+    a.textContent=n[0]+(m&&m.work?`　${m.rep}/${m.reps}本目`:"");
+    b.textContent=fmt(n[1])+" · "+label(n);
+    li.append(a,b);frag.appendChild(li);
+  });
+  ul.replaceChildren(frag);
 }
 function renderReps(i){
   const m=REPS[i],box=$("reps");
@@ -600,7 +638,8 @@ function renderLive(){
   $("liveCap").textContent="実測 3秒平均"+(liveSrc?" · "+SRC[liveSrc].label:"");
   const b=$("liveBox");b.className="watts live";
   if(live!==null&&target){const r=live/target;b.classList.add(r<0.95?"low":r>1.05?"high":"ok");}
-  $("cad").textContent=cadence!==null?`ケイデンス ${cadence} rpm`:"";
+  {const nd=$("needle");if(nd){if(live!==null&&target){nd.hidden=false;nd.style.left=(Math.max(0,Math.min(1,(live/target-0.8)/0.4))*100)+"%";}else nd.hidden=true;}}
+  $("cad").textContent=cadence!==null?cadence:"---";
   heartRate=(SRC.hr.bpm!==null&&now-SRC.hr.bpmAt<5000)?SRC.hr.bpm:null;
   $("hrBig").textContent=heartRate!==null?heartRate:"---";
 }
@@ -619,7 +658,7 @@ function render(){
   $("pct").textContent=(p==null?"フリーライド":s[2]===s[3]?`${Math.round(s[2])}% FTP`:`${pr}% FTP（${Math.round(s[2])}→${Math.round(s[3])}%）`)+(s[4]?`　目標 ${s[4]}rpm`:"");
   $("clock").textContent=fmt(left);
   $("bar").style.width=(into/s[1]*100)+"%";
-  const n=S[i+1];$("next").textContent=n?n[0]:"終了";$("nextW").textContent=n?label(n):"";
+  renderUpcoming(i);
   $("elapsed").textContent=fmt(elapsed);$("remain").textContent=fmt(TOTAL-elapsed);
   {const segEl=$("profile").querySelectorAll(".seg")[i];
    if(segEl)$("cursor").style.left=(segEl.offsetLeft+segEl.offsetWidth*Math.min(1,into/s[1])-1)+"px";}
