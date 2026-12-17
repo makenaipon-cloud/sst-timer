@@ -105,6 +105,10 @@ html{touch-action:manipulation}
 .laps b.ok{color:var(--ok)} .laps b.low{color:var(--low)} .laps b.high{color:var(--high)}
 .prevTgt{font-size:12px;color:var(--muted)}
 .sub{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.clockrow{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.hrbox{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:12px}
+.hrbox i{font-style:normal;color:var(--high);font-size:18px}
+.hrbox b{font-family:var(--num);font-weight:800;font-size:clamp(34px,10vw,48px);line-height:1;color:var(--fg);font-variant-numeric:tabular-nums}
 .clock{font-family:var(--num);font-weight:600;font-size:clamp(52px,16vw,80px);line-height:1;font-variant-numeric:tabular-nums}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--zc,var(--fg))}
@@ -112,8 +116,10 @@ html{touch-action:manipulation}
 .next b{color:var(--fg);font-weight:600}
 .bt{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .bt button{padding:10px 14px;font-size:14px}
-.dev{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%}
-.dev button{min-width:200px}
+.devs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+.dev{display:flex;flex-direction:column;gap:4px;min-width:0}
+.bt .dev button{width:100%;padding:10px 4px;font-size:14px;white-space:nowrap}
+.dev>span{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .alls{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;width:100%;font-size:12px}
 .bt button.link{background:none;border:0;padding:4px 0;color:var(--accent);text-decoration:underline;font-weight:600;font-size:12px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--line);display:inline-block;margin-right:6px}
@@ -160,12 +166,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
       <div><div class="cap">目標</div><div class="watts"><span id="watts">134</span><small>W</small></div></div>
       <div><div class="cap" id="liveCap">実測 3秒平均</div><div class="watts live" id="liveBox"><span id="live">---</span><small>W</small></div></div>
     </div>
-    <div class="sub"><span id="pct">50% FTP</span>　<span id="cad"></span>　<span id="hr"></span></div>
+    <div class="sub"><span id="pct">50% FTP</span>　<span id="cad"></span></div>
     <div class="laps">
       <div><span class="cap">ラップ平均</span><b id="lapAvg">---</b><small>W</small></div>
       <div><span class="cap">前ラップ</span><b id="prevLap">---</b><small>W</small><span class="prevTgt" id="prevTgt"></span></div>
     </div>
-    <div class="clock" id="clock">10:00</div>
+    <div class="clockrow"><div class="clock" id="clock">10:00</div><div class="hrbox" title="心拍数"><i>♥</i><b id="hrBig">---</b><small>bpm</small></div></div>
     <div class="bar"><i id="bar"></i></div>
   </section>
 
@@ -181,10 +187,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <div class="total"><span>経過 <b id="elapsed">0:00</b></span><span>TSS <b id="liveTss">0.0</b></span><span title="トレーニングエフェクト（有酸素 / 無酸素）">TE 有 <b id="liveTeA">0.0</b> 無 <b id="liveTeN">0.0</b></span><span>残り <b id="remain">85:00</b></span></div>
 
   <div class="bt">
-    <div class="dev"><button id="pmBtn" type="button">パワーメーターを接続</button><span><i class="dot" id="pmDot"></i><span id="pmName">未接続</span></span></div>
-    <div class="dev"><button id="trBtn" type="button">スマートトレーナーを接続</button><span><i class="dot" id="trDot"></i><span id="trName">未接続</span></span></div>
-    <div class="dev"><button id="hrBtn" type="button">心拍センサーを接続</button><span><i class="dot" id="hrDot"></i><span id="hrName">未接続</span></span></div>
-    <span class="alls">一覧に出ないとき：<button id="trAll" type="button" class="link">トレーナーを全機器から選ぶ</button><button id="pmAll" type="button" class="link">パワメを全機器から選ぶ</button><button id="hrAll" type="button" class="link">心拍を全機器から選ぶ</button></span>
+    <div class="devs"><div class="dev"><button id="pmBtn" type="button">Power</button><span><i class="dot" id="pmDot"></i><span id="pmName">未接続</span></span></div><div class="dev"><button id="hrBtn" type="button">Heart Rate</button><span><i class="dot" id="hrDot"></i><span id="hrName">未接続</span></span></div><div class="dev"><button id="trBtn" type="button">Trainer</button><span><i class="dot" id="trDot"></i><span id="trName">未接続</span></span></div></div>
+    <span class="alls">全機器から選ぶ：<button id="pmAll" type="button" class="link">Power</button><button id="hrAll" type="button" class="link">Heart Rate</button><button id="trAll" type="button" class="link">Trainer</button></span>
     <button id="soundBtn" type="button">音テスト</button>
   </div>
   <div class="msg" id="btMsg" hidden></div>
@@ -524,14 +528,14 @@ async function connectHR(device){
   return "";
 }
 const LINK={
-  pm:{btn:"pmBtn",dot:"pmDot",name:"pmName",title:"パワーメーター",service:U(0x1818),connect:connectPM},
-  tr:{btn:"trBtn",dot:"trDot",name:"trName",title:"スマートトレーナー",service:U(0x1826),connect:connectTrainer},
-  hr:{btn:"hrBtn",dot:"hrDot",name:"hrName",title:"心拍センサー",service:U(0x180D),connect:connectHR}
+  pm:{btn:"pmBtn",dot:"pmDot",name:"pmName",title:"パワーメーター",short:"Power",service:U(0x1818),connect:connectPM},
+  tr:{btn:"trBtn",dot:"trDot",name:"trName",title:"スマートトレーナー",short:"Trainer",service:U(0x1826),connect:connectTrainer},
+  hr:{btn:"hrBtn",dot:"hrDot",name:"hrName",title:"心拍センサー",short:"Heart Rate",service:U(0x180D),connect:connectHR}
 };
 function setLink(k,state,extra){
   const L=LINK[k],d=SRC[k].dev;
   $(L.dot).classList.toggle("on",state==="on");
-  $(L.btn).textContent=state==="on"?`${L.title}を切断`:`${L.title}を接続`;
+  $(L.btn).textContent=L.short;$(L.btn).title=state==="on"?`${L.title}を切断`:`${L.title}を接続`;
   $(L.name).textContent=state==="on"?`${d?.name||"接続済み"}${extra?"（"+extra+"）":""}`:state==="wait"?"接続中…":state==="retry"?"再接続中…":state==="lost"?"切断されました":"未接続";
 }
 async function linkDevice(k,showAll=false){
@@ -566,7 +570,7 @@ async function linkDevice(k,showAll=false){
     S_.dev=null;setLink(k,"off");
     const em=(e&&(e.message||e.name))||String(e);
     if(e&&e.name==="NotFoundError"&&/cancel/i.test(em))return;
-    if((e&&e.name==="NotFoundError")||/no devices? found|not found/i.test(em)){btMsg(`${L.title}が見つかりませんでした。GT-eRemoteなど他のアプリを完全に終了してから、「一覧に出ないとき」で全機器を表示して選んでください。`);return;}
+    if((e&&e.name==="NotFoundError")||/no devices? found|not found/i.test(em)){btMsg(`${L.title}が見つかりませんでした。GT-eRemoteなど他のアプリを完全に終了してから、「全機器から選ぶ」で探してください。`);return;}
     if((e&&e.name==="SecurityError")||/permission|policy|disallowed/i.test(em))btMsg("このページ内ではBluetoothが使えません。ダウンロード版のHTMLファイルをChromeで開くと接続できます。");
     else btMsg(`${L.title}に接続できませんでした：${em}（Zwiftなど他のアプリと接続中だと使えないことがあります）`);
   }
@@ -591,7 +595,7 @@ function renderLive(){
   if(live!==null&&target){const r=live/target;b.classList.add(r<0.95?"low":r>1.05?"high":"ok");}
   $("cad").textContent=cadence!==null?`ケイデンス ${cadence} rpm`:"";
   heartRate=(SRC.hr.bpm!==null&&now-SRC.hr.bpmAt<5000)?SRC.hr.bpm:null;
-  $("hr").textContent=heartRate!==null?`心拍 ${heartRate} bpm`:"";
+  $("hrBig").textContent=heartRate!==null?heartRate:"---";
 }
 
 /* ---------- Timer ---------- */
