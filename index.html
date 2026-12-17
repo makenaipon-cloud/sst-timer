@@ -104,10 +104,6 @@ html{touch-action:manipulation}
 .laps .cap{width:100%}
 .laps b.ok{color:var(--ok)} .laps b.low{color:var(--low)} .laps b.high{color:var(--high)}
 .prevTgt{font-size:12px;color:var(--muted)}
-.ftps{display:flex;gap:10px;flex-wrap:wrap}
-.ftp input::placeholder{color:var(--muted)}
-.tl{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
-.tl b{font-family:var(--num);font-weight:800;font-size:22px;color:var(--fg);font-variant-numeric:tabular-nums;margin-left:4px}
 .sub{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .clock{font-family:var(--num);font-weight:600;font-size:clamp(52px,16vw,80px);line-height:1;font-variant-numeric:tabular-nums}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
@@ -154,7 +150,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 <div class="app">
   <header>
     <button id="pickBtn" class="wbtn" type="button"><span class="wname" id="wName">SST (MED)</span><span class="wmeta" id="wMeta">85分 · TSS 104 ▾</span></button>
-    <div class="ftps"><label class="ftp" for="ftp">FTP <input id="ftp" type="number" inputmode="numeric" value="268" min="100" max="500"></label><label class="ftp" for="mftp">メニュー <input id="mftp" type="number" inputmode="numeric" min="100" max="500" placeholder="268"></label></div>
+    <span style="display:flex;gap:10px;flex-wrap:wrap"><label class="ftp" for="myftp">自分FTP <input id="myftp" type="number" inputmode="numeric" value="268" min="100" max="500"></label><label class="ftp" for="ftp">メニューFTP <input id="ftp" type="number" inputmode="numeric" value="268" min="100" max="500"></label></span>
   </header>
 
   <section class="now" id="now">
@@ -169,7 +165,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
       <div><span class="cap">ラップ平均</span><b id="lapAvg">---</b><small>W</small></div>
       <div><span class="cap">前ラップ</span><b id="prevLap">---</b><small>W</small><span class="prevTgt" id="prevTgt"></span></div>
     </div>
-    <div class="tl" id="tl"><span>TSS<b id="tlTss">—</b></span><span>有酸素TE<b id="tlAer">—</b></span><span>無酸素TE<b id="tlAna">—</b></span></div>
     <div class="clock" id="clock">10:00</div>
     <div class="bar"><i id="bar"></i></div>
   </section>
@@ -183,7 +178,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
   <div class="next"><span>次: <b id="next">—</b></span><span id="nextW"></span></div>
 
   <div class="profile" id="profile"><div class="cursor" id="cursor"></div></div>
-  <div class="total"><span>経過 <b id="elapsed">0:00</b></span><span>残り <b id="remain">85:00</b></span></div>
+  <div class="total"><span>経過 <b id="elapsed">0:00</b></span><span>TSS <b id="liveTss">0.0</b></span><span>残り <b id="remain">85:00</b></span></div>
 
   <div class="bt">
     <div class="dev"><button id="pmBtn" type="button">パワーメーターを接続</button><span><i class="dot" id="pmDot"></i><span id="pmName">未接続</span></span></div>
@@ -300,7 +295,7 @@ function stepName(st,i,arr){
 let S=[],TOTAL=1,starts=[],W_CUR=null;
 function setWorkout(w){
   W_CUR=w;
-  const f=MF()||268;
+  const f=(typeof ftp==="number"&&ftp)||268;
   const conv=st=>st[4]?[st[0],st[1]/f*100,st[2]/f*100,st[3]]:st;
   const steps=w.steps.map(conv);
   S=steps.map((st,i,arr)=>[stepName(st,i,arr),st[0],st[1],st[2],st[3]]);
@@ -341,41 +336,18 @@ const $=id=>document.getElementById(id);
 let ftp=268, elapsed=0, running=false, last=0, cur=-1, wake=null, timer=null, target=0;
 try{const v=+localStorage.getItem("ftp");if(v>=100)ftp=v;}catch(e){}
 $("ftp").value=ftp;
-/* Menu FTP: the FTP the workout's % are turned into watts with. Empty = same as your own FTP.
-   Your own FTP is what TSS, IF and training effect are measured against. */
-let mftp=0;try{const v=+localStorage.getItem("mftp");if(v>=100)mftp=v;}catch(e){}
-function MF(){return mftp||ftp;}
-$("mftp").value=mftp||"";$("mftp").placeholder=ftp;
-function tssFor(w){if(!w.tss)return "—";if(w.steps.some(x=>x[4]))return w.tss;return Math.round(w.tss*Math.pow(MF()/ftp,2));}
-/* Training effect estimated from power alone (not Garmin's heart-rate based method), on Garmin's 0–5 scale:
-   aerobic rises with TSS, anaerobic with work done above FTP (5 s average). */
-function teStats(ps,f){
-  const n=ps.length;if(!n||!f)return null;
-  let s30=0,acc=0,c=0,s5=0,kj=0,sum=0;
-  for(let i=0;i<n;i++){const p=ps[i]||0;sum+=p;s30+=p;if(i>=30)s30-=ps[i-30]||0;if(i>=29){acc+=Math.pow(s30/30,4);c++;}
-    s5+=p;if(i>=5)s5-=ps[i-5]||0;const m5=s5/Math.min(i+1,5);if(m5>f)kj+=(m5-f)/1000;}
-  const np=c?Math.pow(acc/c,0.25):sum/n, tss=n*np*np/(f*f*36), te=x=>Math.round(Math.min(5,x)*10)/10;
-  return {np,tss:Math.round(tss*10)/10,aer:te(5*(1-Math.exp(-tss/65))),ana:te(5*(1-Math.exp(-kj/40)))};
-}
-function livePowers(){return ActivityLog.isRecording()?ActivityLog._series1Hz().map(s=>s.power||0):null;}
-let teKey=-1;
-function renderTE(){
-  let ps=null;try{ps=livePowers();}catch(e){}
-  if(!ps){if(teKey!==-1){teKey=-1;$("tlTss").textContent=$("tlAer").textContent=$("tlAna").textContent="—";}return;}
-  if(ps.length===teKey)return;teKey=ps.length;
-  const r=teStats(ps,ftp);if(!r)return;
-  $("tlTss").textContent=Math.round(r.tss);$("tlAer").textContent=r.aer.toFixed(1);$("tlAna").textContent=r.ana.toFixed(1);
-}
+let myFtp=ftp;try{const v=+localStorage.getItem("myFtp");if(v>=100)myFtp=v;}catch(e){}
+$("myftp").value=myFtp;
 
 const zone=p=>p<60?"--z1":p<76?"--z2":p<90?"--z3":p<105?"--z4":p<119?"--z5":"--z6";
-const W=p=>Math.round(MF()*p/100);
+const W=p=>Math.round(ftp*p/100);
 const fmt=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");};
 const stepAt=t=>{for(let i=S.length-1;i>=0;i--)if(t>=starts[i])return i;return 0;};
 const label=s=>s[2]==null?"フリー":(s[2]===s[3]?`${W(s[2])}W (${Math.round(s[2])}%)`:`${W(s[2])}→${W(s[3])}W`)+(s[4]?` · ${s[4]}rpm`:"");
 
 const maxPct=()=>Math.max(115,...S.map(s=>Math.max(s[2]||0,s[3]||0)));
 function build(){
-  $("wName").textContent=W_CUR.name;$("wMeta").textContent=`${W_CUR.min}分 · TSS ${tssFor(W_CUR)} ▾`;
+  $("wName").textContent=W_CUR.name;$("wMeta").textContent=`${W_CUR.min}分 · TSS ${W_CUR.tss||"—"} ▾`;
   const pr=$("profile");pr.querySelectorAll(".seg").forEach(n=>n.remove());
   S.forEach((s)=>{
     const d=document.createElement("div");d.className="seg";
@@ -650,7 +622,7 @@ function render(){
   const c=Math.ceil(left);
   if(running&&c<=3&&c>=1&&c!==lastCount)beep(880,0.12);
   lastCount=c;
-  renderLive();renderLap();renderTE();
+  renderLive();renderLap();
   if(mode==="erg"&&cp){renderLoad();sendLoad(false);}
 }
 let lapE=0,lapT=0,lapTgtE=0,prevLapW=null,prevLapTgt=null;
@@ -673,7 +645,7 @@ async function start(){
   unlockAudio();
   if(elapsed>=TOTAL){elapsed=0;cur=-1;$("doneMsg").hidden=true;}
   if(PENDING_LOG){if(!confirm("前回の走行ログがまだ残っています。破棄して新しく記録を始めますか？\n（続きから記録したいときは「続きから記録」を押してください）"))return;rlDrop();}
-  if(!ActivityLog.isRecording())ActivityLog.start({name:W_CUR?W_CUR.name:"Indoor Ride",ftp:ftp,firstLapName:S[0]&&S[0][0]});else ActivityLog.resume();
+  if(!ActivityLog.isRecording())ActivityLog.start({name:W_CUR?W_CUR.name:"Indoor Ride",ftp:myFtp,firstLapName:S[0]&&S[0][0]});else ActivityLog.resume();
   try{wake=await navigator.wakeLock?.request("screen");}catch(e){}
   running=true;last=performance.now();$("toggle").textContent="一時停止";
   clearInterval(timer);timer=setInterval(tick,200);
@@ -682,21 +654,22 @@ function stop(){ActivityLog.pause();running=false;clearInterval(timer);$("toggle
 $("toggle").onclick=()=>running?stop():start();
 $("skip").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=i+1<S.length?starts[i+1]:TOTAL-0.5;render();};
 $("back").onclick=()=>{unlockAudio();const i=stepAt(elapsed);elapsed=(elapsed-starts[i]>3||i===0)?starts[i]:starts[i-1];render();};
-$("ftp").oninput=e=>{const v=+e.target.value;if(v>=100&&v<=500){ftp=v;try{localStorage.setItem("ftp",v);}catch(e){}$("mftp").placeholder=ftp;teKey=-1;setWorkout(W_CUR);build();cur=-1;render();}};
-$("mftp").oninput=e=>{const raw=e.target.value.trim(),v=+raw;if(raw===""||(v>=100&&v<=500)){mftp=raw===""?0:v;try{localStorage.setItem("mftp",mftp);}catch(e){}setWorkout(W_CUR);build();cur=-1;render();}};
+$("ftp").oninput=e=>{const v=+e.target.value;if(v>=100&&v<=500){ftp=v;try{localStorage.setItem("ftp",v);}catch(e){}setWorkout(W_CUR);build();cur=-1;render();}};
+$("myftp").oninput=e=>{const v=+e.target.value;if(v>=100&&v<=500){myFtp=v;try{localStorage.setItem("myFtp",v);}catch(e){}}};
+setInterval(()=>{const el=$("liveTss");if(!el)return;const ls=ActivityLog.liveSummary&&ActivityLog.liveSummary();el.textContent=ls&&ls.tss!==undefined?ls.tss.toFixed(1):"0.0";},1000);
 document.addEventListener("visibilitychange",async()=>{if(document.visibilityState==="visible"){if(ac&&ac.state!=="running")ac.resume();if(running){try{wake=await navigator.wakeLock?.request("screen");}catch(e){}}}});
 setInterval(renderLive,1000);
 /* ---------- Workout picker ---------- */
 let pkF="all";
 function miniProfile(w){
-  const st=w.steps.map(x=>x[4]?[x[0],x[1]/MF()*100,x[2]/MF()*100]:x);const tot=st.reduce((a,x)=>a+x[0],0),mx=Math.max(115,...st.map(x=>Math.max(x[1]||0,x[2]||0)));
+  const st=w.steps.map(x=>x[4]?[x[0],x[1]/ftp*100,x[2]/ftp*100]:x);const tot=st.reduce((a,x)=>a+x[0],0),mx=Math.max(115,...st.map(x=>Math.max(x[1]||0,x[2]||0)));
   return st.map(x=>{const p=x[1]==null?40:Math.max(x[1],x[2]);return `<i style="width:${x[0]/tot*100}%;height:${Math.min(100,p/mx*100)}%;background:var(${zone(p)})"></i>`;}).join("");
 }
 function renderPicker(){
   const q=$("q").value.trim().toLowerCase();
   const list=WORKOUTS.filter(w=>(!q||w.name.toLowerCase().includes(q))&&(pkF==="all"||(pkF==="s"&&w.min<=35)||(pkF==="m"&&w.min>35&&w.min<=65)||(pkF==="l"&&w.min>65)||(pkF==="td"&&w.src==="td")));
   $("pkCount").textContent=`${list.length} / ${WORKOUTS.length} 本`;
-  $("pkList").innerHTML=list.map(w=>`<li><button type="button" data-id="${w.id}" class="${w===W_CUR?"cur":""}"><span class="pkn"></span><span class="pkm">${w.min}分 · TSS ${tssFor(w)}</span><span class="mini">${miniProfile(w)}</span></button></li>`).join("");
+  $("pkList").innerHTML=list.map(w=>`<li><button type="button" data-id="${w.id}" class="${w===W_CUR?"cur":""}"><span class="pkn"></span><span class="pkm">${w.min}分 · TSS ${w.tss||"—"}</span><span class="mini">${miniProfile(w)}</span></button></li>`).join("");
   $("pkList").querySelectorAll(".pkn").forEach((el,i)=>el.textContent=list[i].name);
 }
 $("pickBtn").onclick=()=>{$("picker").hidden=false;renderPicker();$("q").focus();};
@@ -705,7 +678,7 @@ $("q").oninput=renderPicker;
 $("pkFilter").onclick=e=>{const b=e.target.closest("button");if(!b)return;pkF=b.dataset.f;$("pkFilter").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));renderPicker();};
 let dtW=null;
 const ZN=[["リカバリー","--z1",0,60],["エンデュランス","--z2",60,76],["テンポ","--z3",76,90],["閾値（SST〜FTP）","--z4",90,105],["VO2max","--z5",105,119],["無酸素・スプリント","--z6",119,999]];
-const stPct=st=>st[1]==null?null:(st[4]?[st[1]/MF()*100,st[2]/MF()*100]:[st[1],st[2]]);
+const stPct=st=>st[1]==null?null:(st[4]?[st[1]/ftp*100,st[2]/ftp*100]:[st[1],st[2]]);
 const fmtD=sec=>{const m=Math.floor(sec/60),s=sec%60;return m?(s?`${m}分${s}秒`:`${m}分`):`${s}秒`;};
 function stepText(st){
   const pc=stPct(st); let t=fmtD(st[0])+" ";
@@ -750,14 +723,14 @@ function zoneSecs(w){
 function openDetail(w){
   dtW=w;
   $("dtName").textContent=w.name;
-  $("dtMeta").innerHTML=`<span><b>${w.min}</b>分</span><span><b>${tssFor(w)}</b>TSS</span><span><b>${w.steps.length}</b>ステップ</span>`;
+  $("dtMeta").innerHTML=`<span><b>${w.min}</b>分</span><span><b>${w.tss||"—"}</b>TSS</span><span><b>${w.steps.length}</b>ステップ</span>`;
   $("dtProf").innerHTML=miniProfile(w);
   const z=zoneSecs(w),tot=z.reduce((a,b)=>a+b,0);
   $("dtZones").innerHTML=ZN.map((n,i)=>`<div class="zrow"><span>${n[0]}</span><span class="zt"><i style="width:${z[i]/tot*100}%;background:var(${n[1]})"></i></span><span>${z[i]?fmtD(Math.max(60,Math.round(z[i]/60)*60)):"—"}</span></div>`).join("");
   $("dtSum").textContent=summary(w);
   $("dtSteps").innerHTML=groupSteps(w.steps).map(g=>g.n>1?`<li><span class="rep">${g.n}回</span>　${g.items.map(stepText).join(" → ")}</li>`:`<li>${stepText(g.items[0])}</li>`).join("");
   $("dtLink").href=w.url;$("dtLink").textContent=w.src==="td"?"元データの記事を読む ↗（TACLIMB：TrainerRoadメニューのZwift版）":"すくみずログの解説記事を読む ↗";
-  gMsg("gMsg",G.url?`メニューのFTP（${MF()}W）でワット数に変換して送ります。`:"使うには、選択画面の「Garmin送信の設定」で中継サーバーを登録してください。");
+  gMsg("gMsg",G.url?`今のFTP（${ftp}W）でワット数に変換して送ります。`:"使うには、選択画面の「Garmin送信の設定」で中継サーバーを登録してください。");
   $("detail").hidden=false;$("detail").scrollTop=0;
 }
 $("dtBack").onclick=()=>{$("detail").hidden=true;};
@@ -839,8 +812,8 @@ $("gPush").onclick=async()=>{
   const w=dtW;if(!w)return;
   const d=new Date(),date=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
   $("gPush").disabled=true;gMsg("gMsg","送信中…");
-  try{const j=await gCall({action:"push",ftp:MF(),date,workout:{name:w.name,steps:w.steps}});
-    gMsg("gMsg",`intervals.icuの今日の予定に入れました（FTP ${MF()}W）。数分でGarmin Connectのカレンダーに同期されるので、そのあとEdgeを同期してください。`,"ok");}
+  try{const j=await gCall({action:"push",ftp,date,workout:{name:w.name,steps:w.steps}});
+    gMsg("gMsg",`intervals.icuの今日の予定に入れました（FTP ${ftp}W）。数分でGarmin Connectのカレンダーに同期されるので、そのあとEdgeを同期してください。`,"ok");}
   catch(e){gMsg("gMsg","送れませんでした："+e.message,"err");}
   $("gPush").disabled=false;
 };
@@ -1020,8 +993,18 @@ $("gPush").onclick=async()=>{
     if (ftp) {
       summary.intensityFactor = Math.round(np / ftp * 1000) / 1000;
       summary.tss = Math.round((n - 1) * np * (np / ftp) / (ftp * 3600) * 1000) / 10;
-      var te = teStats(powers, ftp);
-      if (te) { summary.aerobicTE = te.aer; summary.anaerobicTE = te.ana; }
+      // トレーニングエフェクト推定（Garmin/FirstbeatのEPOC方式の近似）
+      // 有酸素: 強度^2 の積算（TSS相当）を 0-5 の対数スケールへ
+      // 無酸素: FTP超過分の積算（W'消費相当）を 0-5 へ
+      var aeroLoad = 0, anaLoad = 0;
+      for (var i = 0; i < n; i++) {
+        var rel = powers[i] / ftp;
+        if (!powers[i] && series[i].heartRate) rel = (series[i].heartRate / 190) / 0.85;
+        aeroLoad += rel * rel / 36; // 1時間 IF1.0 で 100
+        if (rel > 1) anaLoad += (rel - 1) / 60;
+      }
+      summary.aerobicTE = Math.round(Math.min(5, 5 * (1 - Math.exp(-aeroLoad / 70))) * 10) / 10;
+      summary.anaerobicTE = Math.round(Math.min(5, 5 * (1 - Math.exp(-anaLoad / 6))) * 10) / 10;
     }
     return summary;
   }
@@ -1191,8 +1174,8 @@ $("gPush").onclick=async()=>{
       [35, 0x84, summary.tss !== undefined ? Math.round(summary.tss * 10) : null],
       [36, 0x84, summary.intensityFactor !== undefined ? Math.round(summary.intensityFactor * 1000) : null],
       [45, 0x84, session.ftp],
-      [24, 0x02, summary.aerobicTE != null ? Math.round(summary.aerobicTE * 10) : null],   // total_training_effect
-      [137, 0x02, summary.anaerobicTE != null ? Math.round(summary.anaerobicTE * 10) : null] // total_anaerobic_training_effect
+      [24, 0x02, summary.aerobicTE !== undefined ? Math.round(summary.aerobicTE * 10) : null],
+      [137, 0x02, summary.anaerobicTE !== undefined ? Math.round(summary.anaerobicTE * 10) : null]
     ]);
 
     // activity (34)
@@ -1313,7 +1296,7 @@ $("gPush").onclick=async()=>{
       '時間 ' + mm + ':' + ('0' + ss).slice(-2) +
       ' / 平均 ' + s.avgPower + 'W / NP ' + s.normalizedPower + 'W' +
       (s.tss !== undefined ? ' / TSS ' + s.tss : '') +
-      (s.aerobicTE != null ? ' / 有酸素TE ' + s.aerobicTE.toFixed(1) + ' / 無酸素TE ' + s.anaerobicTE.toFixed(1) : '') +
+      (s.aerobicTE !== undefined ? ' / 有酸素TE ' + s.aerobicTE.toFixed(1) + ' 無酸素TE ' + s.anaerobicTE.toFixed(1) : '') +
       (s.avgHeartRate ? ' / 平均心拍 ' + s.avgHeartRate : '') +
       '</div>' +
       '<div id="actLogStatus" style="margin:8px 0;opacity:.85">送信中…</div>' +
@@ -1373,6 +1356,7 @@ $("gPush").onclick=async()=>{
     start: start, sample: sample, lap: lap, pause: pause, resume: resume,
     finish: finish, flushQueue: flushQueue, discard: discard,
     isRecording: function () { return !!S; },
+    liveSummary: function () { return S ? summarize(series1Hz(), S.ftp) : null; },
     _buildFit: buildFit, _summarize: summarize, _series1Hz: function () { return series1Hz(); },
     _setSession: function (s) { S = s; }
   };
